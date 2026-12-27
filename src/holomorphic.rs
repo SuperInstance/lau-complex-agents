@@ -16,7 +16,10 @@ pub fn cauchy_riemann_check(
     let dudy = (u(x, y + h) - u(x, y - h)) / (2.0 * h);
     let dvdx = (v(x + h, y) - v(x - h, y)) / (2.0 * h);
     let dvdy = (v(x, y + h) - v(x, y - h)) / (2.0 * h);
-    (dudx - dvdy).abs() < 1e-6 && (dudy + dvdx).abs() < 1e-6
+    let scale = [dudx, dudy, dvdx, dvdy]
+        .iter()
+        .fold(1.0_f64, |m, d| m.max(d.abs()));
+    (dudx - dvdy).abs() < 1e-6 * scale && (dudy + dvdx).abs() < 1e-6 * scale
 }
 
 /// Compute the complex derivative f'(z) using central differences.
@@ -60,21 +63,19 @@ impl PowerSeries {
         result
     }
 
-    /// Radius of convergence estimated via root test.
+    /// Root-test estimate of the radius from the known terms: 1 / max |a_n|^(1/n)
+    /// over the upper half of the coefficients. A finite list cannot fix the
+    /// radius of the series it was cut from. `None` if empty or not finite.
     pub fn radius_of_convergence(&self) -> Option<f64> {
-        if self.coefficients.is_empty() {
+        if self.coefficients.is_empty() || self.coefficients.iter().any(|c| !c.is_finite()) {
             return None;
         }
-        let n = self.coefficients.len() as f64;
-        let max_coeff = self
-            .coefficients
-            .iter()
-            .map(|c| c.norm())
+        let len = self.coefficients.len();
+        let rate = (len / 2).max(1)..len;
+        let rate = rate
+            .map(|n| self.coefficients[n].norm().powf(1.0 / n as f64))
             .fold(0.0_f64, f64::max);
-        if max_coeff == 0.0 {
-            return Some(f64::INFINITY);
-        }
-        Some(1.0 / max_coeff.powf(1.0 / n))
+        Some(1.0 / rate)
     }
 
     /// Differentiate the power series term-by-term.
@@ -102,22 +103,27 @@ impl PowerSeries {
     }
 }
 
-/// Analytic continuation by re-centering a power series.
+/// Re-centre the polynomial made of the known terms at `new_center`.
+/// At most 10000 terms are returned.
 pub fn analytic_continuation(
     series: &PowerSeries,
     new_center: Complex64,
     terms: usize,
 ) -> PowerSeries {
-    // Taylor expand at new_center using the original series
-    let mut coeffs = Vec::with_capacity(terms);
-    let mut current_series = series.clone();
-    let mut factorial = 1.0;
-    for k in 0..terms {
-        if k > 0 {
-            factorial *= k as f64;
+    let w = new_center - series.center;
+    // Repeated synthetic division gives the Taylor coefficients in turn.
+    let mut rest = series.coefficients.clone();
+    let mut coeffs = Vec::new();
+    for _ in 0..terms.min(10_000) {
+        if rest.is_empty() {
+            coeffs.push(Complex64::new(0.0, 0.0));
+            continue;
         }
-        coeffs.push(current_series.evaluate(new_center) / factorial);
-        current_series = current_series.differentiate();
+        for i in (0..rest.len() - 1).rev() {
+            let up = rest[i + 1];
+            rest[i] += w * up;
+        }
+        coeffs.push(rest.remove(0));
     }
     PowerSeries::new(new_center, coeffs)
 }
@@ -126,7 +132,6 @@ pub fn analytic_continuation(
 mod tests {
     use super::*;
     use num_complex::Complex64;
-    use std::f64::consts::PI;
 
     fn c(re: f64, im: f64) -> Complex64 {
         Complex64::new(re, im)

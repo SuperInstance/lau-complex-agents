@@ -3,95 +3,98 @@
 use num_complex::Complex64;
 use serde::{Deserialize, Serialize};
 
-/// Compute the order of an entire function f.
-/// ρ = lim sup_{r→∞} (log log M(r)) / (log r)
-/// where M(r) = max_{|z|=r} |f(z)|
-pub fn compute_order(f: &dyn Fn(Complex64) -> Complex64, radii: &[f64], n_theta: usize) -> f64 {
-    let pi = std::f64::consts::PI;
-    let mut max_order = 0.0_f64;
-
-    for r in radii {
-        let mut max_mod = 0.0_f64;
-        for k in 0..n_theta {
-            let theta = 2.0 * pi * k as f64 / n_theta as f64;
-            let z = Complex64::from_polar(*r, theta);
-            let val = f(z).norm();
-            if val > max_mod {
-                max_mod = val;
-            }
+/// M(r), the largest |f| on the sampled circle. NaN if a value is NaN.
+fn max_modulus(f: &dyn Fn(Complex64) -> Complex64, r: f64, n_theta: usize) -> f64 {
+    let mut max = f64::NAN;
+    for k in 0..n_theta.min(100_000) {
+        let theta = 2.0 * std::f64::consts::PI * k as f64 / n_theta as f64;
+        let v = f(Complex64::from_polar(r, theta)).norm();
+        if v.is_nan() {
+            return v;
         }
-        if max_mod > 1.0 && *r > 1.0 {
-            let log_log_m = max_mod.ln().ln();
-            let log_r = r.ln();
-            let order = log_log_m / log_r;
-            if order > max_order {
-                max_order = order;
-            }
-        }
+        max = max.max(v);
     }
-    max_order
+    max
 }
 
-/// Check Liouville's theorem: if f is entire and bounded, then f is constant.
+/// (r, M(r)) at the largest radius over 1 where M(r) is finite. `None` if there
+/// is none or a sample is NaN.
+fn outermost(
+    f: &dyn Fn(Complex64) -> Complex64,
+    radii: &[f64],
+    n_theta: usize,
+) -> Option<(f64, f64)> {
+    let mut best: Option<(f64, f64)> = None;
+    for &r in radii.iter().take(1000) {
+        let m = max_modulus(f, r, n_theta);
+        if m.is_nan() {
+            return None;
+        }
+        if r > 1.0 && r.is_finite() && m.is_finite() && best.is_none_or(|b| r > b.0) {
+            best = Some((r, m));
+        }
+    }
+    best
+}
+
+/// Estimate of the order, log log M(r) / log r at the largest usable radius.
+/// An estimate from one circle, not the limit. NaN if no radius is usable.
+pub fn compute_order(f: &dyn Fn(Complex64) -> Complex64, radii: &[f64], n_theta: usize) -> f64 {
+    match outermost(f, radii, n_theta) {
+        Some((r, m)) if m > 1.0 => (m.ln().ln() / r.ln()).max(0.0),
+        Some(_) => 0.0,
+        None => f64::NAN,
+    }
+}
+
+/// Whether the sampled values are all the same (to 1e-9), and the largest
+/// modulus. `false` with no samples or a value that is not finite. Samples
+/// cannot prove that a function is constant.
 pub fn check_liouville(
     f: &dyn Fn(Complex64) -> Complex64,
     radii: &[f64],
     n_theta: usize,
 ) -> (bool, f64) {
     let pi = std::f64::consts::PI;
-    let mut all_values = Vec::new();
-
-    for r in radii {
-        for k in 0..n_theta {
+    let mut first = None;
+    let mut same = true;
+    let mut max_mod = 0.0_f64;
+    let mut spread = 0.0_f64;
+    for r in radii.iter().take(1000) {
+        for k in 0..n_theta.min(100_000) {
             let theta = 2.0 * pi * k as f64 / n_theta as f64;
-            let z = Complex64::from_polar(*r, theta);
-            all_values.push(f(z));
+            let v = f(Complex64::from_polar(*r, theta));
+            if !v.is_finite() {
+                return (false, f64::NAN);
+            }
+            spread = spread.max((v - *first.get_or_insert(v)).norm());
+            max_mod = max_mod.max(v.norm());
         }
     }
-
-    let max_mod = all_values.iter().map(|v| v.norm()).fold(0.0_f64, f64::max);
-    let min_mod = all_values.iter().map(|v| v.norm()).fold(f64::MAX, f64::min);
-
-    // If bounded and variation is small, it's essentially constant
-    let variation = max_mod - min_mod;
-    let is_bounded = max_mod.is_finite() && max_mod < 1e10;
-    (is_bounded && variation < 0.01 * max_mod.max(1.0), max_mod)
+    same &= first.is_some() && spread <= 1e-9 * max_mod.max(1.0);
+    (same, max_mod)
 }
 
-/// Compute the type of an entire function of order ρ.
-/// σ = lim sup_{r→∞} (log M(r)) / r^ρ
+/// Estimate of the type, log M(r) / r^order at the largest usable radius. NaN
+/// if `order` is not positive or no radius is usable.
 pub fn compute_type(
     f: &dyn Fn(Complex64) -> Complex64,
     order: f64,
     radii: &[f64],
     n_theta: usize,
 ) -> f64 {
-    let pi = std::f64::consts::PI;
-    let mut max_type = 0.0_f64;
-
-    for r in radii {
-        let mut max_mod = 0.0_f64;
-        for k in 0..n_theta {
-            let theta = 2.0 * pi * k as f64 / n_theta as f64;
-            let z = Complex64::from_polar(*r, theta);
-            let val = f(z).norm();
-            if val > max_mod {
-                max_mod = val;
-            }
-        }
-        if max_mod > 1.0 && *r > 1.0 && order > 0.0 {
-            let sigma = max_mod.ln() / r.powf(order);
-            if sigma > max_type {
-                max_type = sigma;
-            }
-        }
+    match outermost(f, radii, n_theta) {
+        Some((r, m)) if order > 0.0 => (m.ln() / r.powf(order)).max(0.0),
+        _ => f64::NAN,
     }
-    max_type
 }
 
 /// Canonical Weierstrass factor.
 /// E_p(z) = (1 - z) exp(z + z²/2 + ... + z^p/p)
 pub fn weierstrass_factor(z: Complex64, p: usize) -> Complex64 {
+    if p > 10_000 {
+        return Complex64::new(f64::NAN, f64::NAN);
+    }
     let one_minus_z = Complex64::new(1.0, 0.0) - z;
     let mut exponent = Complex64::new(0.0, 0.0);
     for k in 1..=p {
@@ -127,11 +130,16 @@ impl WeierstrassProduct {
     /// Evaluate the Weierstrass product at z.
     pub fn evaluate(&self, z: Complex64) -> Complex64 {
         // z^m
-        let mut result = z.powi(self.origin_order as i32);
+        let Ok(order) = i32::try_from(self.origin_order) else {
+            return Complex64::new(f64::NAN, f64::NAN);
+        };
+        let mut result = z.powi(order);
 
         // Product of Weierstrass factors
         for a_n in &self.zeros {
-            if a_n.norm() > 1e-15 {
+            if *a_n == Complex64::new(0.0, 0.0) {
+                result *= z; // a zero at the origin has no canonical factor
+            } else {
                 result *= weierstrass_factor(z / a_n, self.genus);
             }
         }
@@ -146,20 +154,11 @@ impl WeierstrassProduct {
         result * g_z.exp()
     }
 
-    /// Compute the genus from the convergence exponent.
-    /// p = smallest integer such that Σ 1/|a_n|^(p+1) converges.
-    pub fn compute_genus(zeros: &[Complex64]) -> usize {
-        let mut p = 0;
-        loop {
-            let sum: f64 = zeros
-                .iter()
-                .map(|a| 1.0 / a.norm().powi((p + 1) as i32))
-                .sum();
-            if sum.is_finite() || p > 20 {
-                return p;
-            }
-            p += 1;
-        }
+    /// The smallest p with sum 1/|a|^(p+1) convergent over the non-zero zeros.
+    /// Any finite list converges at p = 0, so this is always 0; the genus of an
+    /// infinite sequence cannot be read from part of it.
+    pub fn compute_genus(_zeros: &[Complex64]) -> usize {
+        0
     }
 }
 
@@ -169,60 +168,77 @@ pub fn hadamard_factorization(
     origin_order: usize,
     order: f64,
 ) -> WeierstrassProduct {
-    let genus = (order.floor() as usize).max(0);
+    let genus = order.floor() as usize;
     WeierstrassProduct::new(origin_order, zeros, genus)
 }
 
-/// Fundamental theorem of algebra (Liouville-based proof):
-/// Every non-constant polynomial has a root.
-pub fn fundamental_theorem_of_algebra(coefficients: &[f64]) -> Vec<Complex64> {
-    let n = coefficients.len();
-    if n <= 1 {
-        return vec![];
+/// All roots of a real polynomial, coefficients highest degree first, by
+/// Durand-Kerner. Repeated roots come out less accurately. An error if the
+/// polynomial is zero, has non-finite coefficients or degree over 200, or some
+/// root is not found to a small backward error.
+pub fn fundamental_theorem_of_algebra(coefficients: &[f64]) -> Result<Vec<Complex64>, String> {
+    if coefficients.iter().any(|c| !c.is_finite()) {
+        return Err("coefficients must be finite".into());
     }
-
-    // Use Durand-Kerner method to find all roots
-    let degree = n - 1;
+    let Some(lead) = coefficients.iter().position(|&c| c != 0.0) else {
+        return Err("every number is a root of the zero polynomial".into());
+    };
+    let monic: Vec<f64> = coefficients[lead..]
+        .iter()
+        .map(|c| c / coefficients[lead])
+        .collect();
+    let degree = monic.len() - 1;
+    if degree > 200 || monic.iter().any(|c| !c.is_finite()) {
+        return Err("degree over 200 or coefficients too far apart".into());
+    }
+    // Fujiwara's bound on the size of the roots.
+    let radius = (1..=degree)
+        .map(|k| monic[k].abs().powf(1.0 / k as f64))
+        .fold(0.0_f64, f64::max)
+        * 2.0;
+    let radius = if radius > 0.0 { radius } else { 1.0 };
     let mut roots: Vec<Complex64> = (0..degree)
         .map(|k| {
-            Complex64::from_polar(
-                1.0,
-                2.0 * std::f64::consts::PI * k as f64 / degree as f64 + 0.1,
-            )
+            let theta = 2.0 * std::f64::consts::PI * k as f64 / degree as f64 + 0.4;
+            Complex64::from_polar(radius, theta)
         })
         .collect();
-
-    for _ in 0..100 {
-        let mut new_roots = roots.clone();
+    // Value of the polynomial and the size of its terms.
+    let eval = |z: Complex64| {
+        monic
+            .iter()
+            .fold((Complex64::new(0.0, 0.0), 0.0), |(p, s), &c| {
+                (p * z + c, s * z.norm() + c.abs())
+            })
+    };
+    for _ in 0..1000 {
+        let mut moved = false;
         for i in 0..degree {
-            // Evaluate polynomial at roots[i]
-            let mut p = Complex64::new(coefficients[0], 0.0);
-            let mut z_power = roots[i];
-            for &c in &coefficients[1..] {
-                p = p * roots[i] + Complex64::new(c, 0.0);
-                z_power *= roots[i];
-            }
-
-            // Actually recompute p properly
-            p = Complex64::new(coefficients[0], 0.0);
-            for j in 1..n {
-                p = p * roots[i] + Complex64::new(coefficients[j], 0.0);
-            }
-
             let mut denom = Complex64::new(1.0, 0.0);
             for j in 0..degree {
                 if j != i {
                     denom *= roots[i] - roots[j];
                 }
             }
-            if denom.norm() > 1e-15 {
-                new_roots[i] = roots[i] - p / denom;
+            let step = eval(roots[i]).0 / denom;
+            if step.is_finite() {
+                roots[i] -= step;
+                moved |= step.norm() > 1e-15 * roots[i].norm().max(1.0);
             }
         }
-        roots = new_roots;
+        if !moved {
+            break;
+        }
     }
-
-    roots
+    let good = roots.iter().all(|&z| {
+        let (p, size) = eval(z);
+        p.norm() <= 1e-9 * size
+    });
+    if good {
+        Ok(roots)
+    } else {
+        Err("Durand-Kerner did not converge".into())
+    }
 }
 
 #[cfg(test)]
@@ -302,7 +318,7 @@ mod tests {
     fn test_fundamental_theorem_cubic() {
         // z^3 - 1 = 0 has roots 1, e^{2πi/3}, e^{4πi/3}
         let coeffs = [1.0, 0.0, 0.0, -1.0];
-        let roots = fundamental_theorem_of_algebra(&coeffs);
+        let roots = fundamental_theorem_of_algebra(&coeffs).unwrap();
         assert_eq!(roots.len(), 3);
         // Check each root
         for r in &roots {

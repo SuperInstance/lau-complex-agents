@@ -6,112 +6,101 @@ use num_complex::Complex64;
 #[derive(Debug, Clone, PartialEq)]
 pub enum SingularityType {
     Removable,
-    Pole { order: usize },
+    Pole {
+        order: usize,
+    },
     Essential,
     NotIsolated,
+    /// The samples do not settle the question.
+    Unknown,
 }
 
-/// Compute the residue of f at z0 using numerical differentiation of (z-z0)^n * f(z).
-/// Res(f, z0) = (1/(n-1)!) * d^(n-1)/dz^(n-1) [(z-z0)^n * f(z)] evaluated at z0
+/// Residue at `z0`, as (1/2 pi i) times the integral of `f` around the circle of
+/// radius `h`. No other singularity may lie inside or near that circle. `order`
+/// is the expected pole order; 0 means `f` is analytic there and gives 0.
+/// NaN if `h` is not positive and finite.
 pub fn residue(
     f: &dyn Fn(Complex64) -> Complex64,
     z0: Complex64,
     order: usize,
     h: f64,
 ) -> Complex64 {
-    if order == 1 {
-        // Simple pole: Res = lim_{z→z0} (z-z0)*f(z)
-        let g = |z: Complex64| (z - z0) * f(z);
-        // Use numerical limit with Richardson extrapolation
-        let r1 = g(z0 + h);
-        let r2 = g(z0 + h / 2.0);
-        let r3 = g(z0 + h / 4.0);
-        // Richardson: extrapolate
-        4.0 * r3 / 3.0 - r2 / 3.0
-    } else {
-        // Higher order pole
-        let n = order;
-        let factorial_n_minus_1 = (1..n).fold(1.0, |acc, k| acc * k as f64);
-        // g(z) = (z - z0)^n * f(z)
-        // We need the (n-1)th derivative of g at z0
-        let g = |z: Complex64| (z - z0).powi(n as i32) * f(z);
-        let deriv = numerical_nth_derivative(&g, z0, n - 1, h);
-        deriv / factorial_n_minus_1
+    if !(h > 0.0 && h.is_finite()) {
+        return Complex64::new(f64::NAN, f64::NAN);
     }
+    if order == 0 {
+        return Complex64::new(0.0, 0.0);
+    }
+    circle_coefficient(&samples(f, z0, h), 1) * h
 }
 
-/// Numerical nth derivative using finite differences.
-fn numerical_nth_derivative(
-    f: &dyn Fn(Complex64) -> Complex64,
-    z0: Complex64,
-    n: usize,
-    h: f64,
-) -> Complex64 {
-    if n == 0 {
-        return f(z0);
-    }
-    // Use Cauchy's integral formula for derivatives with a small circle
-    let radius = h * 10.0;
-    let m = 200;
-    let factorial_n = (1..=n).fold(1.0, |acc, k| acc * k as f64);
-    let pi = std::f64::consts::PI;
-    let mut sum = Complex64::new(0.0, 0.0);
-    for k in 0..m {
-        let theta = 2.0 * pi * k as f64 / m as f64;
-        let z = z0 + radius * Complex64::from_polar(1.0, theta);
-        let dtheta = 2.0 * pi / m as f64;
-        sum += f(z) / (z - z0).powi(n as i32 + 1) * Complex64::from_polar(radius, theta) * dtheta;
-    }
-    factorial_n / (2.0 * pi * Complex64::i()) * sum
+const SAMPLES: usize = 256;
+
+fn samples(f: &dyn Fn(Complex64) -> Complex64, z0: Complex64, r: f64) -> Vec<Complex64> {
+    (0..SAMPLES)
+        .map(|j| {
+            let theta = 2.0 * std::f64::consts::PI * j as f64 / SAMPLES as f64;
+            f(z0 + Complex64::from_polar(r, theta))
+        })
+        .collect()
 }
 
-/// Classify a singularity by analyzing the behavior near z0.
+/// The mean of `values[j] * e^(i k theta_j)`: the Laurent coefficient a_(-k)
+/// times r^(-k).
+fn circle_coefficient(values: &[Complex64], k: i64) -> Complex64 {
+    let n = values.len() as i64;
+    let sum: Complex64 = values
+        .iter()
+        .enumerate()
+        .map(|(j, v)| {
+            let turn = (k * j as i64).rem_euclid(n) as f64 / n as f64;
+            v * Complex64::from_polar(1.0, 2.0 * std::f64::consts::PI * turn)
+        })
+        .sum();
+    sum / n as f64
+}
+
+/// Classify from the Laurent coefficients on the circles of radius `h` and `h/2`.
+/// This is a numerical estimate: a principal part below 1e-8 of the function's
+/// size is not seen. `Unknown` when the two circles disagree, a value is not
+/// finite, or the function is not smooth on a circle (branch cut, another
+/// singularity near it).
 pub fn classify_singularity(
     f: &dyn Fn(Complex64) -> Complex64,
     z0: Complex64,
     h: f64,
 ) -> SingularityType {
-    // Try approaching z0 from multiple directions
-    let eps = h;
-    let directions = [
-        Complex64::new(1.0, 0.0),
-        Complex64::new(0.0, 1.0),
-        Complex64::new(-1.0, 0.0),
-        Complex64::new(0.0, -1.0),
-    ];
-
-    let values: Vec<Complex64> = directions.iter().map(|d| f(z0 + eps * d)).collect();
-
-    // Check if values blow up
-    let max_norm = values.iter().map(|v| v.norm()).fold(0.0_f64, f64::max);
-    if max_norm > 1e3 {
-        // Likely a pole. Try to determine order.
-        for order in 1..=10 {
-            let g = |z: Complex64| (z - z0).powi(order as i32) * f(z);
-            let g_vals: Vec<Complex64> = directions.iter().map(|d| g(z0 + eps * d)).collect();
-            let g_norms: Vec<f64> = g_vals.iter().map(|v| v.norm()).collect();
-            let ratio = g_norms.iter().cloned().fold(f64::MAX, f64::min)
-                / g_norms.iter().cloned().fold(0.0_f64, f64::max).max(1e-20);
-            if ratio > 0.5 {
-                return SingularityType::Pole { order };
-            }
-        }
-        return SingularityType::Essential;
+    if !(h > 0.0 && h.is_finite()) {
+        return SingularityType::Unknown;
     }
-
-    // Check if limit exists (removable)
-    let mean: Complex64 = values.iter().sum::<Complex64>() / values.len() as f64;
-    let variance: f64 = values.iter().map(|v| (v - mean).norm()).sum::<f64>() / values.len() as f64;
-    if variance < 1e-4 {
-        SingularityType::Removable
+    let at = |r: f64| {
+        let values = samples(f, z0, r);
+        if values.iter().any(|v| !v.is_finite()) {
+            return SingularityType::Unknown;
+        }
+        let size = values.iter().fold(0.0_f64, |m, v| m.max(v.norm()));
+        let seen = |k: i64| circle_coefficient(&values, k).norm() > 1e-8 * size;
+        let half = SAMPLES as i64 / 2;
+        if (64..=half).any(|k| seen(k) || seen(-k)) {
+            return SingularityType::Unknown;
+        }
+        match (1..64).rev().find(|&k| seen(k)) {
+            None => SingularityType::Removable,
+            Some(k) if k <= 16 => SingularityType::Pole { order: k as usize },
+            Some(_) => SingularityType::Essential,
+        }
+    };
+    let outer = at(h);
+    if at(h / 2.0) == outer {
+        outer
     } else {
-        SingularityType::Essential
+        SingularityType::Unknown
     }
 }
 
-/// Laurent series coefficient computation around z0.
-/// Returns (negative_coeffs, non_negative_coeffs) where
-/// f(z) = Σ a_k (z-z0)^k for k from -n to ∞
+/// Laurent coefficients on the circle midway between the two radii:
+/// `([a_-n_negative, .., a_-1], [a_0, .., a_n_positive])`. Both are empty if the
+/// radii are not `0 <= inner < outer` or a count is over 100.
 pub fn laurent_coefficients(
     f: &dyn Fn(Complex64) -> Complex64,
     z0: Complex64,
@@ -120,40 +109,29 @@ pub fn laurent_coefficients(
     n_negative: usize,
     n_positive: usize,
 ) -> (Vec<Complex64>, Vec<Complex64>) {
-    let n_total = n_negative + n_positive;
-    let m = 200; // integration points
-    let pi = std::f64::consts::PI;
-
-    let mut all_coeffs = Vec::with_capacity(n_total);
-    for k in -(n_negative as i32)..=(n_positive as i32) {
-        let radius = (inner_radius + outer_radius) / 2.0;
-        let mut sum = Complex64::new(0.0, 0.0);
-        for j in 0..m {
-            let theta = 2.0 * pi * j as f64 / m as f64;
-            let z = z0 + radius * Complex64::from_polar(1.0, theta);
-            let dz = radius * Complex64::from_polar(1.0, theta) * (2.0 * pi / m as f64);
-            sum += f(z) * (z - z0).powi(-k) * dz;
-        }
-        all_coeffs.push(sum / (2.0 * pi * Complex64::i()));
+    let radius = (inner_radius + outer_radius) / 2.0;
+    let ordered = inner_radius >= 0.0 && inner_radius < outer_radius && radius.is_finite();
+    if !ordered || n_negative > 100 || n_positive > 100 {
+        return (Vec::new(), Vec::new());
     }
-
-    let negative: Vec<Complex64> = all_coeffs[..n_negative].to_vec();
-    let positive: Vec<Complex64> = all_coeffs[n_negative..].to_vec();
-    (negative, positive)
+    let values = samples(f, z0, radius);
+    let a = |n: i64| circle_coefficient(&values, -n) * radius.powi(-n as i32);
+    (
+        (-(n_negative as i64)..0).map(a).collect(),
+        (0..=n_positive as i64).map(a).collect(),
+    )
 }
 
-/// Argument principle: number of zeros - number of poles inside γ
-/// N - P = (1/2πi) ∮ f'(z)/f(z) dz
+/// Zeros minus poles inside the contour. `None` when the quadrature does not
+/// settle on a whole number (for instance a zero on the contour).
 pub fn argument_principle(
     f: &dyn Fn(Complex64) -> Complex64,
     f_prime: &dyn Fn(Complex64) -> Complex64,
     contour: &dyn crate::contour::Contour,
     n_points: usize,
-) -> i64 {
+) -> Option<i64> {
     let integrand = |z: Complex64| f_prime(z) / f(z);
-    let integral = crate::contour::contour_integral(&integrand, contour, n_points);
-    let result = integral / (2.0 * std::f64::consts::PI * Complex64::i());
-    result.re.round() as i64
+    crate::contour::whole_turns(&integrand, contour, n_points)
 }
 
 /// Rouche's theorem: if |f(z) - g(z)| < |f(z)| on γ, then f and g have the same number of zeros inside γ.
@@ -163,13 +141,17 @@ pub fn rouche_check(
     contour: &dyn crate::contour::Contour,
     n_points: usize,
 ) -> bool {
+    if n_points == 0 || n_points > crate::contour::MAX_POINTS {
+        return false;
+    }
     let dt = 1.0 / n_points as f64;
     for k in 0..n_points {
         let t = (k as f64 + 0.5) * dt;
         let z = contour.evaluate(t);
         let fz = f(z);
         let gz = g(z);
-        if (fz - gz).norm() >= fz.norm() {
+        let holds = (fz - gz).norm() < fz.norm();
+        if !holds {
             return false;
         }
     }
@@ -226,7 +208,7 @@ mod tests {
         let fp = |z: Complex64| 2.0 * z;
         let circle = CircleContour::new(c(0.0, 0.0), 2.0);
         let n = argument_principle(&f, &fp, &circle, 10000);
-        assert_eq!(n, 2);
+        assert_eq!(n, Some(2));
     }
 
     #[test]

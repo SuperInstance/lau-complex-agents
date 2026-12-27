@@ -51,6 +51,9 @@ pub fn dirichlet_disk(
     theta: f64,
     n_points: usize,
 ) -> f64 {
+    if !(0.0..1.0).contains(&r) || n_points == 0 || n_points > crate::contour::MAX_POINTS {
+        return f64::NAN;
+    }
     let pi = std::f64::consts::PI;
     let mut sum = 0.0;
     let dphi = 2.0 * pi / n_points as f64;
@@ -62,7 +65,10 @@ pub fn dirichlet_disk(
     sum / (2.0 * pi)
 }
 
-/// Solve the Dirichlet problem on a rectangle using finite differences.
+/// Gauss-Seidel on an `nx` by `ny` grid. An error if the grid is smaller than
+/// 3 by 3 or over a million points, a boundary value or spacing is unusable, or
+/// no sweep changed every value by less than `tolerance` within
+/// `max_iterations`.
 pub fn dirichlet_rectangle(
     nx: usize,
     ny: usize,
@@ -71,9 +77,16 @@ pub fn dirichlet_rectangle(
     boundary: &dyn Fn(usize, usize) -> f64,
     max_iterations: usize,
     tolerance: f64,
-) -> DMatrix<f64> {
+) -> Result<DMatrix<f64>, String> {
+    if nx < 3 || ny < 3 || nx.saturating_mul(ny) > 1_000_000 {
+        return Err("grid must be at least 3x3 and at most a million points".into());
+    }
+    let (rx, ry) = (1.0 / (dx * dx), 1.0 / (dy * dy));
+    let factor = 1.0 / (2.0 * (rx + ry));
+    if !(dx > 0.0 && dy > 0.0 && factor.is_finite() && factor > 0.0) {
+        return Err("spacings must be positive and finite".into());
+    }
     let mut grid = DMatrix::zeros(nx, ny);
-
     // Set boundary conditions
     for i in 0..nx {
         grid[(i, 0)] = boundary(i, 0);
@@ -83,13 +96,15 @@ pub fn dirichlet_rectangle(
         grid[(0, j)] = boundary(0, j);
         grid[(nx - 1, j)] = boundary(nx - 1, j);
     }
-
-    let rx = 1.0 / (dx * dx);
-    let ry = 1.0 / (dy * dy);
-    let factor = 1.0 / (2.0 * (rx + ry));
-
-    // Gauss-Seidel iteration
+    if grid.iter().any(|v| !v.is_finite()) {
+        return Err("boundary values must be finite".into());
+    }
+    let mut work = 0usize;
     for _ in 0..max_iterations {
+        work = work.saturating_add(nx * ny);
+        if work > 1_000_000_000 {
+            break;
+        }
         let mut max_change = 0.0;
         for i in 1..nx - 1 {
             for j in 1..ny - 1 {
@@ -105,15 +120,15 @@ pub fn dirichlet_rectangle(
             }
         }
         if max_change < tolerance {
-            break;
+            return Ok(grid);
         }
     }
-
-    grid
+    Err("did not converge".into())
 }
 
-/// Find the harmonic conjugate v of u (such that u + iv is analytic).
-/// Uses path integration along horizontal then vertical.
+/// v with u + iv analytic and v(x0, y0) = 0, integrating along x then y. `u`
+/// must be harmonic on a simply connected region holding the path. NaN if `h`
+/// is not positive or the path needs over ten million steps.
 pub fn harmonic_conjugate(
     u: &dyn Fn(f64, f64) -> f64,
     x0: f64,
@@ -122,27 +137,22 @@ pub fn harmonic_conjugate(
     y: f64,
     h: f64,
 ) -> f64 {
-    // v_x = -u_y and v_y = u_x (Cauchy-Riemann)
-    let mut v = 0.0;
-    // Integrate along x first (y = y0 fixed)
-    let n_steps_x = ((x - x0) / h).abs().ceil() as usize;
-    let dx = (x - x0) / n_steps_x.max(1) as f64;
-    let mut cx = x0;
-    for _ in 0..n_steps_x {
-        // v_x = -u_y
-        let duy = (u(cx, y0 + h) - u(cx, y0 - h)) / (2.0 * h);
-        v += -duy * dx;
-        cx += dx;
+    let (nx, ny) = (((x - x0) / h).abs().ceil(), ((y - y0) / h).abs().ceil());
+    if !(h > 0.0 && nx + ny <= crate::contour::MAX_POINTS as f64) {
+        return f64::NAN;
     }
-    // Then along y (x fixed)
-    let n_steps_y = ((y - y0) / h).abs().ceil() as usize;
-    let dy_step = (y - y0) / n_steps_y.max(1) as f64;
-    let mut cy = y0;
-    for _ in 0..n_steps_y {
-        // v_y = u_x
-        let dux = (u(x, cy + h) - u(x, cy - h)) / (2.0 * h);
-        v += dux * dy_step;
-        cy += dy_step;
+    let mut v = 0.0;
+    // v_x = -u_y along y = y0.
+    let dx = (x - x0) / nx.max(1.0);
+    for k in 0..nx as usize {
+        let cx = x0 + (k as f64 + 0.5) * dx;
+        v -= (u(cx, y0 + h) - u(cx, y0 - h)) / (2.0 * h) * dx;
+    }
+    // v_y = u_x along the line at x.
+    let dy = (y - y0) / ny.max(1.0);
+    for k in 0..ny as usize {
+        let cy = y0 + (k as f64 + 0.5) * dy;
+        v += (u(x + h, cy) - u(x - h, cy)) / (2.0 * h) * dy;
     }
     v
 }
@@ -187,7 +197,7 @@ mod tests {
 
     #[test]
     fn test_laplacian_non_harmonic() {
-        let u = |x: f64, y: f64| x * x * x; // ∇²u = 6x ≠ 0
+        let u = |x: f64, _y: f64| x * x * x; // ∇²u = 6x ≠ 0
         let lap = laplacian(&u, 1.0, 0.0, 1e-5);
         assert!((lap - 6.0).abs() < 0.1);
     }
@@ -229,7 +239,7 @@ mod tests {
     #[test]
     fn test_dirichlet_rectangle() {
         let boundary = |_i: usize, _j: usize| 0.0;
-        let grid = dirichlet_rectangle(10, 10, 0.1, 0.1, &boundary, 1000, 1e-6);
+        let grid = dirichlet_rectangle(10, 10, 0.1, 0.1, &boundary, 1000, 1e-6).unwrap();
         // All zeros
         assert!(grid.iter().all(|&v| v.abs() < 1e-6));
     }

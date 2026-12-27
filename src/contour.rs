@@ -8,6 +8,10 @@ pub trait Contour {
     fn evaluate(&self, t: f64) -> Complex64;
     /// Derivative γ'(t).
     fn derivative(&self, t: f64) -> Complex64;
+    /// Parameters in (0, 1) where the derivative jumps, in increasing order.
+    fn breakpoints(&self) -> Vec<f64> {
+        Vec::new()
+    }
 }
 
 /// Circle contour centered at `center` with radius `r`, traversed counterclockwise.
@@ -70,35 +74,70 @@ impl PolygonContour {
 
 impl Contour for PolygonContour {
     fn evaluate(&self, t: f64) -> Complex64 {
-        let n = self.vertices.len();
-        let scaled = t * n as f64;
-        let seg = (scaled.floor() as usize).min(n - 1);
-        let local_t = scaled - seg as f64;
-        let start = self.vertices[seg];
-        let end = self.vertices[(seg + 1) % n];
-        start + local_t * (end - start)
+        let Some((start, end, local)) = self.edge(t) else {
+            return Complex64::new(f64::NAN, f64::NAN);
+        };
+        start + local * (end - start)
     }
-    fn derivative(&self, _t: f64) -> Complex64 {
-        // Simplified: not segment-aware
-        Complex64::new(0.0, 0.0)
+
+    fn derivative(&self, t: f64) -> Complex64 {
+        let Some((start, end, _)) = self.edge(t) else {
+            return Complex64::new(f64::NAN, f64::NAN);
+        };
+        self.vertices.len() as f64 * (end - start)
+    }
+
+    fn breakpoints(&self) -> Vec<f64> {
+        let n = self.vertices.len();
+        (1..n).map(|k| k as f64 / n as f64).collect()
     }
 }
 
-/// Numerically integrate f along a contour using the trapezoidal rule.
-/// ∫_γ f(z) dz = Σ f(γ(t_k)) γ'(t_k) Δt
+impl PolygonContour {
+    /// The edge at parameter `t`, and the position along it.
+    fn edge(&self, t: f64) -> Option<(Complex64, Complex64, f64)> {
+        let n = self.vertices.len();
+        if n == 0 {
+            return None;
+        }
+        let scaled = t * n as f64;
+        let k = (scaled.floor() as usize).min(n - 1);
+        Some((
+            self.vertices[k],
+            self.vertices[(k + 1) % n],
+            scaled - k as f64,
+        ))
+    }
+}
+
+/// Midpoint rule with about `n` points, split at the contour's breakpoints.
+/// NaN if `n` is 0 or over ten million.
 pub fn contour_integral(
     f: &dyn Fn(Complex64) -> Complex64,
     contour: &dyn Contour,
     n: usize,
 ) -> Complex64 {
-    let dt = 1.0 / n as f64;
+    let mut ends = contour.breakpoints();
+    if n == 0 || n > MAX_POINTS || ends.len() >= MAX_POINTS {
+        return Complex64::new(f64::NAN, f64::NAN);
+    }
+    ends.push(1.0);
     let mut sum = Complex64::new(0.0, 0.0);
-    for k in 0..n {
-        let t = (k as f64 + 0.5) * dt;
-        sum += f(contour.evaluate(t)) * contour.derivative(t) * dt;
+    let mut from = 0.0;
+    for to in ends {
+        let steps = ((to - from) * n as f64).ceil().max(1.0) as usize;
+        let dt = (to - from) / steps as f64;
+        for k in 0..steps {
+            let t = from + (k as f64 + 0.5) * dt;
+            sum += f(contour.evaluate(t)) * contour.derivative(t) * dt;
+        }
+        from = to;
     }
     sum
 }
+
+/// Most quadrature points in one integral.
+pub const MAX_POINTS: usize = 10_000_000;
 
 /// Cauchy integral formula: f(a) = (1/2πi) ∮_γ f(z)/(z-a) dz
 pub fn cauchy_integral_formula(
@@ -121,7 +160,10 @@ pub fn cauchy_nth_derivative(
     contour: &dyn Contour,
     n_points: usize,
 ) -> Complex64 {
-    let n_f64 = n_order as f64;
+    if n_order > 170 {
+        // 171! does not fit in f64.
+        return Complex64::new(f64::NAN, f64::NAN);
+    }
     let integrand = move |z: Complex64| {
         let denom = (z - a).powi(n_order as i32 + 1);
         f(z) / denom
@@ -142,13 +184,28 @@ pub fn cauchy_theorem_check(
     integral.norm() < tolerance
 }
 
-/// Winding number of contour γ around point a.
-/// n(γ, a) = (1/2πi) ∮_γ 1/(z-a) dz
-pub fn winding_number(contour: &dyn Contour, a: Complex64, n: usize) -> i64 {
+/// Winding number of the contour about `a`. `None` when the quadrature does not
+/// settle on a whole number: `a` on or very near the contour, too few points,
+/// or values that are not finite.
+pub fn winding_number(contour: &dyn Contour, a: Complex64, n: usize) -> Option<i64> {
     let f = |z: Complex64| 1.0 / (z - a);
-    let integral = contour_integral(&f, contour, n);
-    let wn = integral / (2.0 * std::f64::consts::PI * Complex64::i());
-    (wn.re.round()) as i64
+    whole_turns(&f, contour, n)
+}
+
+/// (1/2 pi i) times the integral, if it is a whole number at `n` and `2n` points.
+pub(crate) fn whole_turns(
+    f: &dyn Fn(Complex64) -> Complex64,
+    contour: &dyn Contour,
+    n: usize,
+) -> Option<i64> {
+    let turns = |n| {
+        let w = contour_integral(f, contour, n) / (2.0 * std::f64::consts::PI * Complex64::i());
+        let whole = w.re.round();
+        ((w.re - whole).abs() < 0.05 && w.im.abs() < 0.05 && whole.abs() < 1e15)
+            .then_some(whole as i64)
+    };
+    let first = turns(n)?;
+    (turns(n.checked_mul(2)?)? == first).then_some(first)
 }
 
 #[cfg(test)]
@@ -209,14 +266,14 @@ mod tests {
     fn test_winding_number_inside() {
         let circle = CircleContour::new(c(0.0, 0.0), 1.0);
         let wn = winding_number(&circle, c(0.0, 0.0), 10000);
-        assert_eq!(wn, 1);
+        assert_eq!(wn, Some(1));
     }
 
     #[test]
     fn test_winding_number_outside() {
         let circle = CircleContour::new(c(0.0, 0.0), 1.0);
         let wn = winding_number(&circle, c(5.0, 5.0), 10000);
-        assert_eq!(wn, 0);
+        assert_eq!(wn, Some(0));
     }
 
     #[test]

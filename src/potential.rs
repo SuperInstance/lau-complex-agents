@@ -6,24 +6,17 @@ use serde::{Deserialize, Serialize};
 /// Logarithmic potential: U^μ(z) = ∫ log|z - t| dμ(t)
 /// For discrete measure with atoms at points with weights.
 pub fn logarithmic_potential(z: Complex64, atoms: &[(Complex64, f64)]) -> f64 {
-    atoms
-        .iter()
-        .map(|(t, w)| w * (z - *t).norm().ln().max(-50.0))
-        .sum()
+    atoms.iter().map(|(t, w)| w * (z - *t).norm().ln()).sum()
 }
 
-/// Gradient of the logarithmic potential.
+/// Gradient of the potential as a vector: sum of w (z - t) / |z - t|^2.
+/// Not finite at an atom.
 pub fn potential_gradient(z: Complex64, atoms: &[(Complex64, f64)]) -> Complex64 {
     atoms
         .iter()
         .map(|(t, w)| {
             let diff = z - *t;
-            let r2 = diff.norm_sqr();
-            if r2 < 1e-15 {
-                Complex64::new(0.0, 0.0)
-            } else {
-                w / diff * diff.conj() / r2
-            }
+            *w * diff / diff.norm_sqr()
         })
         .fold(Complex64::new(0.0, 0.0), |acc, x| acc + x)
 }
@@ -75,19 +68,26 @@ impl DiscreteMeasure {
 
     /// Robin constant for a compact set (approximation).
     pub fn robin_constant(&self) -> f64 {
-        -self.energy()
+        self.energy()
     }
 
     /// Logarithmic capacity (transfinite diameter).
     pub fn capacity(&self) -> f64 {
-        let energy = self.energy();
-        (-energy).exp()
+        // The pair sum needs two atoms; with fewer it says nothing.
+        if self.atoms.len() < 2 {
+            return f64::NAN;
+        }
+        (-self.energy()).exp()
     }
 }
 
 /// Compute the equilibrium measure on the unit circle.
 /// For the unit circle, it's the uniform distribution.
+/// Empty for `n` over a million.
 pub fn unit_circle_equilibrium(n_points: usize) -> DiscreteMeasure {
+    if n_points > 1_000_000 {
+        return DiscreteMeasure::new(Vec::new());
+    }
     let atoms: Vec<(Complex64, f64)> = (0..n_points)
         .map(|k| {
             let theta = 2.0 * std::f64::consts::PI * k as f64 / n_points as f64;
@@ -98,7 +98,11 @@ pub fn unit_circle_equilibrium(n_points: usize) -> DiscreteMeasure {
 }
 
 /// Chebyshev nodes on [-1, 1] mapped to complex plane.
+/// Empty for `n` over a million.
 pub fn chebyshev_nodes(n: usize) -> Vec<Complex64> {
+    if n > 1_000_000 {
+        return Vec::new();
+    }
     (0..n)
         .map(|k| {
             let theta = std::f64::consts::PI * (2 * k + 1) as f64 / (2 * n) as f64;
@@ -107,39 +111,12 @@ pub fn chebyshev_nodes(n: usize) -> Vec<Complex64> {
         .collect()
 }
 
-/// Fekete points (approximation via energy minimization).
-pub fn approximate_fekete_points(
-    n: usize,
-    iterations: usize,
-    learning_rate: f64,
-) -> Vec<Complex64> {
-    let mut points: Vec<Complex64> = (0..n)
-        .map(|k| Complex64::from_polar(1.0, 2.0 * std::f64::consts::PI * k as f64 / n as f64))
-        .collect();
-
-    for _ in 0..iterations {
-        for i in 0..n {
-            let mut gradient = Complex64::new(0.0, 0.0);
-            for j in 0..n {
-                if i != j {
-                    let diff = points[i] - points[j];
-                    let r2 = diff.norm_sqr();
-                    if r2 > 1e-15 {
-                        // d/dz_i [-log|z_i - z_j|] = -1/(2*(z_i - z_j))
-                        gradient -= 1.0 / (2.0 * diff);
-                    }
-                }
-            }
-            points[i] += learning_rate * gradient;
-        }
-    }
-
-    points
-}
-
 /// Green's function for the complement of the unit disk.
 /// g(z, ∞) = log|z|
 pub fn exterior_green_function(z: Complex64) -> f64 {
+    if z.re.is_nan() || z.im.is_nan() {
+        return f64::NAN;
+    }
     z.norm().ln().max(0.0)
 }
 
@@ -154,7 +131,7 @@ pub fn superharmonic_check(
     v: &dyn Fn(Complex64) -> f64,
     test_points: &[Complex64],
 ) -> bool {
-    test_points.iter().all(|&z| u(z) >= v(z) - 1e-10)
+    !test_points.is_empty() && test_points.iter().all(|&z| u(z) >= v(z) - 1e-10)
 }
 
 /// Dirichlet energy: ∫|∇u|² dA (approximated on a grid).
@@ -166,14 +143,17 @@ pub fn dirichlet_energy(
     ny: usize,
     h: f64,
 ) -> f64 {
+    if nx == 0 || ny == 0 || nx.saturating_mul(ny) > 10_000_000 {
+        return f64::NAN;
+    }
     let dx = (x_range.1 - x_range.0) / nx as f64;
     let dy = (y_range.1 - y_range.0) / ny as f64;
     let mut energy = 0.0;
 
     for i in 0..nx {
         for j in 0..ny {
-            let x = x_range.0 + i as f64 * dx;
-            let y = y_range.0 + j as f64 * dy;
+            let x = x_range.0 + (i as f64 + 0.5) * dx;
+            let y = y_range.0 + (j as f64 + 0.5) * dy;
             let ux = (u(x + h, y) - u(x - h, y)) / (2.0 * h);
             let uy = (u(x, y + h) - u(x, y - h)) / (2.0 * h);
             energy += (ux * ux + uy * uy) * dx * dy;
@@ -237,16 +217,6 @@ mod tests {
         // All should be in [-1, 1]
         for n in &nodes {
             assert!(n.re >= -1.0 && n.re <= 1.0);
-        }
-    }
-
-    #[test]
-    fn test_fekete_points() {
-        let points = approximate_fekete_points(4, 100, 0.01);
-        assert_eq!(points.len(), 4);
-        // Points should roughly stay on unit circle for capacity of disk
-        for p in &points {
-            assert!(p.norm() < 3.0);
         }
     }
 
