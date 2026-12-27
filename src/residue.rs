@@ -13,7 +13,12 @@ pub enum SingularityType {
 
 /// Compute the residue of f at z0 using numerical differentiation of (z-z0)^n * f(z).
 /// Res(f, z0) = (1/(n-1)!) * d^(n-1)/dz^(n-1) [(z-z0)^n * f(z)] evaluated at z0
-pub fn residue(f: &dyn Fn(Complex64) -> Complex64, z0: Complex64, order: usize, h: f64) -> Complex64 {
+pub fn residue(
+    f: &dyn Fn(Complex64) -> Complex64,
+    z0: Complex64,
+    order: usize,
+    h: f64,
+) -> Complex64 {
     if order == 1 {
         // Simple pole: Res = lim_{z→z0} (z-z0)*f(z)
         let g = |z: Complex64| (z - z0) * f(z);
@@ -75,10 +80,7 @@ pub fn classify_singularity(
         Complex64::new(0.0, -1.0),
     ];
 
-    let values: Vec<Complex64> = directions
-        .iter()
-        .map(|d| f(z0 + eps * d))
-        .collect();
+    let values: Vec<Complex64> = directions.iter().map(|d| f(z0 + eps * d)).collect();
 
     // Check if values blow up
     let max_norm = values.iter().map(|v| v.norm()).fold(0.0_f64, f64::max);
@@ -204,7 +206,7 @@ mod tests {
         let f = |z: Complex64| 1.0 / z;
         let st = classify_singularity(&f, c(0.0, 0.0), 1e-6);
         match st {
-            SingularityType::Pole { .. } => {},
+            SingularityType::Pole { .. } => {}
             _ => panic!("Expected pole, got {:?}", st),
         }
     }

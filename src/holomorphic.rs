@@ -25,11 +25,7 @@ pub fn complex_derivative(f: &dyn Fn(Complex64) -> Complex64, z: Complex64, h: f
 }
 
 /// Check if a function is holomorphic at a point (Cauchy-Riemann + differentiable).
-pub fn is_holomorphic(
-    f: &dyn Fn(Complex64) -> Complex64,
-    z: Complex64,
-    h: f64,
-) -> bool {
+pub fn is_holomorphic(f: &dyn Fn(Complex64) -> Complex64, z: Complex64, h: f64) -> bool {
     let u = |x: f64, y: f64| f(Complex64::new(x, y)).re;
     let v = |x: f64, y: f64| f(Complex64::new(x, y)).im;
     cauchy_riemann_check(&u, &v, z.re, z.im, h)
@@ -46,7 +42,10 @@ pub struct PowerSeries {
 
 impl PowerSeries {
     pub fn new(center: Complex64, coefficients: Vec<Complex64>) -> Self {
-        Self { center, coefficients }
+        Self {
+            center,
+            coefficients,
+        }
     }
 
     /// Evaluate the power series at z.
@@ -104,7 +103,11 @@ impl PowerSeries {
 }
 
 /// Analytic continuation by re-centering a power series.
-pub fn analytic_continuation(series: &PowerSeries, new_center: Complex64, terms: usize) -> PowerSeries {
+pub fn analytic_continuation(
+    series: &PowerSeries,
+    new_center: Complex64,
+    terms: usize,
+) -> PowerSeries {
     // Taylor expand at new_center using the original series
     let mut coeffs = Vec::with_capacity(terms);
     let mut current_series = series.clone();

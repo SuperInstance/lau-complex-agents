@@ -13,7 +13,10 @@ pub struct BranchPoint {
 
 impl BranchPoint {
     pub fn new(location: Complex64, ramification_index: usize) -> Self {
-        Self { location, ramification_index }
+        Self {
+            location,
+            ramification_index,
+        }
     }
 }
 
@@ -54,15 +57,26 @@ pub struct RiemannSurface {
 }
 
 impl RiemannSurface {
-    pub fn new(branch_points: Vec<BranchPoint>, branch_cuts: Vec<BranchCut>, n_sheets: usize) -> Self {
-        Self { branch_points, branch_cuts, n_sheets }
+    pub fn new(
+        branch_points: Vec<BranchPoint>,
+        branch_cuts: Vec<BranchCut>,
+        n_sheets: usize,
+    ) -> Self {
+        Self {
+            branch_points,
+            branch_cuts,
+            n_sheets,
+        }
     }
 
     /// The Riemann surface for sqrt(z) — 2 sheets, branch point at 0 and ∞.
     pub fn sqrt_surface() -> Self {
         Self {
             branch_points: vec![BranchPoint::new(Complex64::new(0.0, 0.0), 2)],
-            branch_cuts: vec![BranchCut::new(Complex64::new(0.0, 0.0), Complex64::new(f64::NEG_INFINITY, 0.0))],
+            branch_cuts: vec![BranchCut::new(
+                Complex64::new(0.0, 0.0),
+                Complex64::new(f64::NEG_INFINITY, 0.0),
+            )],
             n_sheets: 2,
         }
     }
@@ -71,7 +85,10 @@ impl RiemannSurface {
     pub fn log_surface() -> Self {
         Self {
             branch_points: vec![BranchPoint::new(Complex64::new(0.0, 0.0), 0)], // 0 = infinite ramification
-            branch_cuts: vec![BranchCut::new(Complex64::new(0.0, 0.0), Complex64::new(f64::NEG_INFINITY, 0.0))],
+            branch_cuts: vec![BranchCut::new(
+                Complex64::new(0.0, 0.0),
+                Complex64::new(f64::NEG_INFINITY, 0.0),
+            )],
             n_sheets: usize::MAX,
         }
     }
@@ -80,7 +97,10 @@ impl RiemannSurface {
     pub fn nth_root_surface(n: usize) -> Self {
         Self {
             branch_points: vec![BranchPoint::new(Complex64::new(0.0, 0.0), n)],
-            branch_cuts: vec![BranchCut::new(Complex64::new(0.0, 0.0), Complex64::new(f64::NEG_INFINITY, 0.0))],
+            branch_cuts: vec![BranchCut::new(
+                Complex64::new(0.0, 0.0),
+                Complex64::new(f64::NEG_INFINITY, 0.0),
+            )],
             n_sheets: n,
         }
     }
@@ -88,7 +108,11 @@ impl RiemannSurface {
     /// Compute principal value of sqrt(z) on specified sheet.
     pub fn sqrt_on_sheet(z: Complex64, sheet: usize) -> Complex64 {
         let principal = z.sqrt();
-        if sheet == 0 { principal } else { -principal }
+        if sheet == 0 {
+            principal
+        } else {
+            -principal
+        }
     }
 
     /// Compute log(z) on specified sheet.
@@ -122,7 +146,9 @@ impl Monodromy {
 
     /// Identity monodromy (no sheet transition).
     pub fn identity(n: usize) -> Self {
-        Self { permutation: (0..n).collect() }
+        Self {
+            permutation: (0..n).collect(),
+        }
     }
 
     /// Simple transposition swapping sheets i and j.
@@ -135,7 +161,9 @@ impl Monodromy {
     /// Compose two monodromy permutations.
     pub fn compose(&self, other: &Monodromy) -> Monodromy {
         let n = self.permutation.len();
-        let result: Vec<usize> = (0..n).map(|i| other.permutation[self.permutation[i]]).collect();
+        let result: Vec<usize> = (0..n)
+            .map(|i| other.permutation[self.permutation[i]])
+            .collect();
         Monodromy::new(result)
     }
 

@@ -13,7 +13,12 @@ pub struct IterationResult {
 }
 
 /// Iterate f(z) = z² + c starting from z0.
-pub fn iterate_quadratic(z0: Complex64, c: Complex64, max_iterations: usize, escape_radius: f64) -> IterationResult {
+pub fn iterate_quadratic(
+    z0: Complex64,
+    c: Complex64,
+    max_iterations: usize,
+    escape_radius: f64,
+) -> IterationResult {
     let mut orbit = Vec::with_capacity(max_iterations + 1);
     let mut z = z0;
     orbit.push(z);
@@ -46,13 +51,22 @@ pub fn iterate_quadratic(z0: Complex64, c: Complex64, max_iterations: usize, esc
 }
 
 /// Check if c is in the Mandelbrot set (z0 = 0).
-pub fn mandelbrot_membership(c: Complex64, max_iterations: usize, escape_radius: f64) -> (bool, Option<usize>) {
+pub fn mandelbrot_membership(
+    c: Complex64,
+    max_iterations: usize,
+    escape_radius: f64,
+) -> (bool, Option<usize>) {
     let result = iterate_quadratic(Complex64::new(0.0, 0.0), c, max_iterations, escape_radius);
     (!result.escaped, result.escape_iteration)
 }
 
 /// Check if z0 is in the Julia set for parameter c.
-pub fn julia_membership(z0: Complex64, c: Complex64, max_iterations: usize, escape_radius: f64) -> (bool, Option<usize>) {
+pub fn julia_membership(
+    z0: Complex64,
+    c: Complex64,
+    max_iterations: usize,
+    escape_radius: f64,
+) -> (bool, Option<usize>) {
     let result = iterate_quadratic(z0, c, max_iterations, escape_radius);
     (!result.escaped, result.escape_iteration)
 }
@@ -74,10 +88,7 @@ pub fn filled_julia_set(
     for j in 0..resolution {
         let mut row = Vec::with_capacity(resolution);
         for i in 0..resolution {
-            let z0 = Complex64::new(
-                x_range.0 + i as f64 * dx,
-                y_range.0 + j as f64 * dy,
-            );
+            let z0 = Complex64::new(x_range.0 + i as f64 * dx, y_range.0 + j as f64 * dy);
             let result = iterate_quadratic(z0, c, max_iterations, escape_radius);
             row.push(result.escape_iteration.unwrap_or(0));
         }
@@ -101,11 +112,9 @@ pub fn mandelbrot_set(
     for j in 0..resolution {
         let mut row = Vec::with_capacity(resolution);
         for i in 0..resolution {
-            let c = Complex64::new(
-                x_range.0 + i as f64 * dx,
-                y_range.0 + j as f64 * dy,
-            );
-            let result = iterate_quadratic(Complex64::new(0.0, 0.0), c, max_iterations, escape_radius);
+            let c = Complex64::new(x_range.0 + i as f64 * dx, y_range.0 + j as f64 * dy);
+            let result =
+                iterate_quadratic(Complex64::new(0.0, 0.0), c, max_iterations, escape_radius);
             row.push(result.escape_iteration.unwrap_or(0));
         }
         grid.push(row);
@@ -119,7 +128,10 @@ pub enum FatouComponent {
     /// Basin of attraction of an attracting fixed point.
     AttractingFixedPoint { fixed_point: Complex64 },
     /// Basin of attraction of a periodic cycle.
-    PeriodicCycle { period: usize, points: Vec<Complex64> },
+    PeriodicCycle {
+        period: usize,
+        points: Vec<Complex64>,
+    },
     /// Basin of attraction of infinity.
     BasinOfInfinity,
     /// Siegel disk.
@@ -183,7 +195,11 @@ pub fn find_periodic_points(c: Complex64, period: usize, n_initial: usize) -> Ve
 }
 
 /// Compute the multiplier of a fixed point: λ = f'(z*).
-pub fn multiplier(f: &dyn Fn(Complex64) -> Complex64, f_prime: &dyn Fn(Complex64) -> Complex64, fixed_point: Complex64) -> Complex64 {
+pub fn multiplier(
+    f: &dyn Fn(Complex64) -> Complex64,
+    f_prime: &dyn Fn(Complex64) -> Complex64,
+    fixed_point: Complex64,
+) -> Complex64 {
     f_prime(fixed_point)
 }
 
@@ -290,12 +306,18 @@ mod tests {
 
     #[test]
     fn test_classify_superattracting() {
-        assert_eq!(classify_fixed_point(c(0.0, 0.0)), FixedPointType::SuperAttracting);
+        assert_eq!(
+            classify_fixed_point(c(0.0, 0.0)),
+            FixedPointType::SuperAttracting
+        );
     }
 
     #[test]
     fn test_classify_attracting() {
-        assert_eq!(classify_fixed_point(c(0.5, 0.0)), FixedPointType::Attracting);
+        assert_eq!(
+            classify_fixed_point(c(0.5, 0.0)),
+            FixedPointType::Attracting
+        );
     }
 
     #[test]
@@ -305,27 +327,14 @@ mod tests {
 
     #[test]
     fn test_filled_julia_set_size() {
-        let grid = filled_julia_set(
-            c(-1.0, 0.0),
-            (-2.0, 2.0),
-            (-2.0, 2.0),
-            50,
-            100,
-            10.0,
-        );
+        let grid = filled_julia_set(c(-1.0, 0.0), (-2.0, 2.0), (-2.0, 2.0), 50, 100, 10.0);
         assert_eq!(grid.len(), 50);
         assert_eq!(grid[0].len(), 50);
     }
 
     #[test]
     fn test_mandelbrot_set_size() {
-        let grid = mandelbrot_set(
-            (-2.5, 1.0),
-            (-1.5, 1.5),
-            50,
-            100,
-            10.0,
-        );
+        let grid = mandelbrot_set((-2.5, 1.0), (-1.5, 1.5), 50, 100, 10.0);
         assert_eq!(grid.len(), 50);
     }
 

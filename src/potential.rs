@@ -108,7 +108,11 @@ pub fn chebyshev_nodes(n: usize) -> Vec<Complex64> {
 }
 
 /// Fekete points (approximation via energy minimization).
-pub fn approximate_fekete_points(n: usize, iterations: usize, learning_rate: f64) -> Vec<Complex64> {
+pub fn approximate_fekete_points(
+    n: usize,
+    iterations: usize,
+    learning_rate: f64,
+) -> Vec<Complex64> {
     let mut points: Vec<Complex64> = (0..n)
         .map(|k| Complex64::from_polar(1.0, 2.0 * std::f64::consts::PI * k as f64 / n as f64))
         .collect();

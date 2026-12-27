@@ -6,11 +6,7 @@ use serde::{Deserialize, Serialize};
 /// Compute the order of an entire function f.
 /// ρ = lim sup_{r→∞} (log log M(r)) / (log r)
 /// where M(r) = max_{|z|=r} |f(z)|
-pub fn compute_order(
-    f: &dyn Fn(Complex64) -> Complex64,
-    radii: &[f64],
-    n_theta: usize,
-) -> f64 {
+pub fn compute_order(f: &dyn Fn(Complex64) -> Complex64, radii: &[f64], n_theta: usize) -> f64 {
     let pi = std::f64::consts::PI;
     let mut max_order = 0.0_f64;
 
@@ -155,7 +151,10 @@ impl WeierstrassProduct {
     pub fn compute_genus(zeros: &[Complex64]) -> usize {
         let mut p = 0;
         loop {
-            let sum: f64 = zeros.iter().map(|a| 1.0 / a.norm().powi((p + 1) as i32)).sum();
+            let sum: f64 = zeros
+                .iter()
+                .map(|a| 1.0 / a.norm().powi((p + 1) as i32))
+                .sum();
             if sum.is_finite() || p > 20 {
                 return p;
             }
@@ -185,7 +184,12 @@ pub fn fundamental_theorem_of_algebra(coefficients: &[f64]) -> Vec<Complex64> {
     // Use Durand-Kerner method to find all roots
     let degree = n - 1;
     let mut roots: Vec<Complex64> = (0..degree)
-        .map(|k| Complex64::from_polar(1.0, 2.0 * std::f64::consts::PI * k as f64 / degree as f64 + 0.1))
+        .map(|k| {
+            Complex64::from_polar(
+                1.0,
+                2.0 * std::f64::consts::PI * k as f64 / degree as f64 + 0.1,
+            )
+        })
         .collect();
 
     for _ in 0..100 {

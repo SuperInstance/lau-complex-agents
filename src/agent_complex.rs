@@ -3,15 +3,15 @@
 use num_complex::Complex64;
 use serde::{Deserialize, Serialize};
 
-use crate::holomorphic::{self, PowerSeries};
-use crate::contour::{self, CircleContour, Contour};
-use crate::residue::{self, SingularityType};
-use crate::riemann_surface::{self, RiemannSurface, Monodromy};
 use crate::conformal_map::{self, MobiusTransformation};
-use crate::harmonic;
+use crate::contour::{self, CircleContour, Contour};
 use crate::entire::{self, WeierstrassProduct};
+use crate::harmonic;
+use crate::holomorphic::{self, PowerSeries};
 use crate::julia;
 use crate::potential::{self, DiscreteMeasure};
+use crate::residue::{self, SingularityType};
+use crate::riemann_surface::{self, Monodromy, RiemannSurface};
 
 /// Decision boundary classification for agents.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -104,9 +104,8 @@ impl AgentComplex {
     pub fn classify_position(&mut self, max_iterations: usize) -> BoundaryClassification {
         match &self.boundary {
             DecisionBoundary::JuliaSet { c, .. } => {
-                let (in_set, escape_iter) = julia::julia_membership(
-                    self.state.position, *c, max_iterations, 10.0,
-                );
+                let (in_set, escape_iter) =
+                    julia::julia_membership(self.state.position, *c, max_iterations, 10.0);
                 self.state.on_decision_boundary = in_set;
                 self.state.basin_label = if in_set { Some(0) } else { escape_iter };
                 BoundaryClassification {
@@ -116,9 +115,8 @@ impl AgentComplex {
                 }
             }
             DecisionBoundary::MandelbrotSet { .. } => {
-                let (in_set, escape_iter) = julia::mandelbrot_membership(
-                    self.state.position, max_iterations, 10.0,
-                );
+                let (in_set, escape_iter) =
+                    julia::mandelbrot_membership(self.state.position, max_iterations, 10.0);
                 self.state.on_decision_boundary = in_set;
                 BoundaryClassification {
                     in_set,
@@ -126,13 +124,11 @@ impl AgentComplex {
                     boundary_type: "Mandelbrot".to_string(),
                 }
             }
-            DecisionBoundary::Custom { name } => {
-                BoundaryClassification {
-                    in_set: false,
-                    escape_iteration: None,
-                    boundary_type: name.clone(),
-                }
-            }
+            DecisionBoundary::Custom { name } => BoundaryClassification {
+                in_set: false,
+                escape_iteration: None,
+                boundary_type: name.clone(),
+            },
         }
     }
 
@@ -140,14 +136,16 @@ impl AgentComplex {
     pub fn compute_orbit(&self, max_iterations: usize) -> Vec<Complex64> {
         match &self.boundary {
             DecisionBoundary::JuliaSet { c, .. } => {
-                let result = julia::iterate_quadratic(
-                    self.state.position, *c, max_iterations, 1e10,
-                );
+                let result =
+                    julia::iterate_quadratic(self.state.position, *c, max_iterations, 1e10);
                 result.orbit
             }
             DecisionBoundary::MandelbrotSet { .. } => {
                 let result = julia::iterate_quadratic(
-                    Complex64::new(0.0, 0.0), self.state.position, max_iterations, 1e10,
+                    Complex64::new(0.0, 0.0),
+                    self.state.position,
+                    max_iterations,
+                    1e10,
                 );
                 result.orbit
             }
@@ -156,10 +154,7 @@ impl AgentComplex {
     }
 
     /// Analyze the decision landscape using holomorphic function theory.
-    pub fn analyze_holomorphic(
-        &self,
-        f: &dyn Fn(Complex64) -> Complex64,
-    ) -> HolomorphicAnalysis {
+    pub fn analyze_holomorphic(&self, f: &dyn Fn(Complex64) -> Complex64) -> HolomorphicAnalysis {
         let z = self.state.position;
         HolomorphicAnalysis {
             is_holomorphic: holomorphic::is_holomorphic(f, z, 1e-7),
@@ -189,10 +184,7 @@ impl AgentComplex {
     }
 
     /// Classify singularity at current position.
-    pub fn classify_singularity(
-        &self,
-        f: &dyn Fn(Complex64) -> Complex64,
-    ) -> SingularityType {
+    pub fn classify_singularity(&self, f: &dyn Fn(Complex64) -> Complex64) -> SingularityType {
         residue::classify_singularity(f, self.state.position, 1e-6)
     }
 
@@ -242,12 +234,14 @@ impl AgentComplex {
     }
 
     /// Check if current position is in a harmonic region.
-    pub fn check_harmonic_region(
-        &self,
-        u: &dyn Fn(f64, f64) -> f64,
-        radius: f64,
-    ) -> bool {
-        harmonic::is_harmonic(u, self.state.position.re, self.state.position.im, radius, 1e-3)
+    pub fn check_harmonic_region(&self, u: &dyn Fn(f64, f64) -> f64, radius: f64) -> bool {
+        harmonic::is_harmonic(
+            u,
+            self.state.position.re,
+            self.state.position.im,
+            radius,
+            1e-3,
+        )
     }
 
     /// Analyze decision dynamics using fixed point analysis.

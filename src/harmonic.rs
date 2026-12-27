@@ -24,13 +24,7 @@ pub fn mean_value_property(
 }
 
 /// Check if a function satisfies the mean value property (i.e., is harmonic).
-pub fn is_harmonic(
-    u: &dyn Fn(f64, f64) -> f64,
-    x0: f64,
-    y0: f64,
-    r: f64,
-    tolerance: f64,
-) -> bool {
+pub fn is_harmonic(u: &dyn Fn(f64, f64) -> f64, x0: f64, y0: f64, r: f64, tolerance: f64) -> bool {
     let (center, mean) = mean_value_property(u, x0, y0, r, 200);
     (center - mean).abs() < tolerance
 }
@@ -100,10 +94,9 @@ pub fn dirichlet_rectangle(
         for i in 1..nx - 1 {
             for j in 1..ny - 1 {
                 let old = grid[(i, j)];
-                let new_val = factor * (
-                    rx * (grid[(i - 1, j)] + grid[(i + 1, j)]) +
-                    ry * (grid[(i, j - 1)] + grid[(i, j + 1)])
-                );
+                let new_val = factor
+                    * (rx * (grid[(i - 1, j)] + grid[(i + 1, j)])
+                        + ry * (grid[(i, j - 1)] + grid[(i, j + 1)]));
                 grid[(i, j)] = new_val;
                 let change = (new_val - old).abs();
                 if change > max_change {

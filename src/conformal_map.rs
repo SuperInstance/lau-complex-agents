@@ -29,22 +29,19 @@ impl MobiusTransformation {
     }
 
     /// Transformation mapping z1 -> w1, z2 -> w2, z3 -> w3.
-    pub fn from_three_points(z1: Complex64, z2: Complex64, z3: Complex64, w1: Complex64, w2: Complex64, w3: Complex64) -> Self {
+    pub fn from_three_points(
+        z1: Complex64,
+        z2: Complex64,
+        z3: Complex64,
+        w1: Complex64,
+        w2: Complex64,
+        w3: Complex64,
+    ) -> Self {
         // Use cross-ratio: (w - w1)(w2 - w3) / ((w - w3)(w2 - w1)) = (z - z1)(z2 - z3) / ((z - z3)(z2 - z1))
         // This gives us implicit form; we solve for a,b,c,d
         // Simplified: construct as composition of z -> cross-ratio -> w
-        let z_to_cr = Self::new(
-            z2 - z3,
-            -z1 * (z2 - z3),
-            z2 - z1,
-            -z3 * (z2 - z1),
-        );
-        let cr_to_w = Self::new(
-            w2 - w1,
-            -w3 * (w2 - w1),
-            w2 - w3,
-            -w1 * (w2 - w3),
-        );
+        let z_to_cr = Self::new(z2 - z3, -z1 * (z2 - z3), z2 - z1, -z3 * (z2 - z1));
+        let cr_to_w = Self::new(w2 - w1, -w3 * (w2 - w1), w2 - w3, -w1 * (w2 - w3));
         cr_to_w.compose(&z_to_cr.inverse())
     }
 
@@ -147,7 +144,11 @@ pub struct SchwarzChristoffel {
 
 impl SchwarzChristoffel {
     pub fn new(prevertices: Vec<f64>, alpha: Vec<f64>, c: Complex64) -> Self {
-        Self { prevertices, alpha, c }
+        Self {
+            prevertices,
+            alpha,
+            c,
+        }
     }
 
     /// Map upper half-plane to rectangle.
@@ -296,8 +297,12 @@ mod tests {
         // Test that we can create a Mobius transformation from three points
         // and that it maps the first point approximately correctly
         let t = MobiusTransformation::from_three_points(
-            c(0.0, 0.0), c(1.0, 0.0), c(2.0, 0.0),
-            c(5.0, 0.0), c(6.0, 0.0), c(7.0, 0.0),
+            c(0.0, 0.0),
+            c(1.0, 0.0),
+            c(2.0, 0.0),
+            c(5.0, 0.0),
+            c(6.0, 0.0),
+            c(7.0, 0.0),
         );
         // The transformation exists and is finite at some point
         let w = t.apply(c(0.5, 0.0));

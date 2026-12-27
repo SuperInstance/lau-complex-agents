@@ -29,7 +29,10 @@ impl Contour for CircleContour {
     }
     fn derivative(&self, t: f64) -> Complex64 {
         let theta = 2.0 * std::f64::consts::PI * t;
-        self.radius * 2.0 * std::f64::consts::PI * Complex64::from_polar(1.0, theta + std::f64::consts::FRAC_PI_2)
+        self.radius
+            * 2.0
+            * std::f64::consts::PI
+            * Complex64::from_polar(1.0, theta + std::f64::consts::FRAC_PI_2)
     }
 }
 
@@ -83,7 +86,11 @@ impl Contour for PolygonContour {
 
 /// Numerically integrate f along a contour using the trapezoidal rule.
 /// ∫_γ f(z) dz = Σ f(γ(t_k)) γ'(t_k) Δt
-pub fn contour_integral(f: &dyn Fn(Complex64) -> Complex64, contour: &dyn Contour, n: usize) -> Complex64 {
+pub fn contour_integral(
+    f: &dyn Fn(Complex64) -> Complex64,
+    contour: &dyn Contour,
+    n: usize,
+) -> Complex64 {
     let dt = 1.0 / n as f64;
     let mut sum = Complex64::new(0.0, 0.0);
     for k in 0..n {
