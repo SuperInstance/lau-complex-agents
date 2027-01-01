@@ -13,8 +13,16 @@ pub struct IterationResult {
 }
 
 /// Iterate f(z) = z² + c starting from z0.
-pub fn iterate_quadratic(z0: Complex64, c: Complex64, max_iterations: usize, escape_radius: f64) -> IterationResult {
-    let mut orbit = Vec::with_capacity(max_iterations + 1);
+pub fn iterate_quadratic(
+    z0: Complex64,
+    c: Complex64,
+    max_iterations: usize,
+    escape_radius: f64,
+) -> IterationResult {
+    let max_iterations = max_iterations.min(MAX_ITERATIONS);
+    // Below this radius an orbit can return, so escape would be wrong.
+    let escape_radius = escape_radius.max(2.0).max(c.norm());
+    let mut orbit = Vec::new();
     let mut z = z0;
     orbit.push(z);
 
@@ -25,6 +33,9 @@ pub fn iterate_quadratic(z0: Complex64, c: Complex64, max_iterations: usize, esc
     for i in 0..max_iterations {
         z = z * z + c;
         orbit.push(z);
+        if z.re.is_nan() || z.im.is_nan() {
+            break;
+        }
 
         if z.norm() > escape_radius {
             escaped = true;
@@ -45,20 +56,35 @@ pub fn iterate_quadratic(z0: Complex64, c: Complex64, max_iterations: usize, esc
     }
 }
 
-/// Check if c is in the Mandelbrot set (z0 = 0).
-pub fn mandelbrot_membership(c: Complex64, max_iterations: usize, escape_radius: f64) -> (bool, Option<usize>) {
-    let result = iterate_quadratic(Complex64::new(0.0, 0.0), c, max_iterations, escape_radius);
-    (!result.escaped, result.escape_iteration)
+/// Most iterations of one orbit.
+pub const MAX_ITERATIONS: usize = 1_000_000;
+
+/// (stayed bounded, escape iteration). `true` means it did not escape within
+/// `max_iterations`, not that it never will. An input that is not finite gives
+/// `(false, None)`.
+pub fn mandelbrot_membership(
+    c: Complex64,
+    max_iterations: usize,
+    escape_radius: f64,
+) -> (bool, Option<usize>) {
+    julia_membership(Complex64::new(0.0, 0.0), c, max_iterations, escape_radius)
 }
 
-/// Check if z0 is in the Julia set for parameter c.
-pub fn julia_membership(z0: Complex64, c: Complex64, max_iterations: usize, escape_radius: f64) -> (bool, Option<usize>) {
+/// Membership of the filled Julia set, as for [`mandelbrot_membership`].
+pub fn julia_membership(
+    z0: Complex64,
+    c: Complex64,
+    max_iterations: usize,
+    escape_radius: f64,
+) -> (bool, Option<usize>) {
+    if !(z0.is_finite() && c.is_finite()) || escape_radius.is_nan() {
+        return (false, None);
+    }
     let result = iterate_quadratic(z0, c, max_iterations, escape_radius);
     (!result.escaped, result.escape_iteration)
 }
 
-/// Compute the filled Julia set on a grid.
-/// Returns a 2D array where each cell is the iteration count (0 = in set).
+/// Escape iteration on a grid (0: did not escape).
 pub fn filled_julia_set(
     c: Complex64,
     x_range: (f64, f64),
@@ -66,66 +92,48 @@ pub fn filled_julia_set(
     resolution: usize,
     max_iterations: usize,
     escape_radius: f64,
-) -> Vec<Vec<usize>> {
-    let mut grid = Vec::with_capacity(resolution);
-    let dx = (x_range.1 - x_range.0) / resolution as f64;
-    let dy = (y_range.1 - y_range.0) / resolution as f64;
-
-    for j in 0..resolution {
-        let mut row = Vec::with_capacity(resolution);
-        for i in 0..resolution {
-            let z0 = Complex64::new(
-                x_range.0 + i as f64 * dx,
-                y_range.0 + j as f64 * dy,
-            );
-            let result = iterate_quadratic(z0, c, max_iterations, escape_radius);
-            row.push(result.escape_iteration.unwrap_or(0));
-        }
-        grid.push(row);
-    }
-    grid
+) -> Result<Vec<Vec<usize>>, String> {
+    grid(x_range, y_range, resolution, max_iterations, &|z| {
+        julia_membership(z, c, max_iterations, escape_radius)
+    })
 }
 
-/// Compute the Mandelbrot set on a grid.
+fn grid(
+    x_range: (f64, f64),
+    y_range: (f64, f64),
+    resolution: usize,
+    max_iterations: usize,
+    member: &dyn Fn(Complex64) -> (bool, Option<usize>),
+) -> Result<Vec<Vec<usize>>, String> {
+    let dx = (x_range.1 - x_range.0) / resolution.max(1) as f64;
+    let dy = (y_range.1 - y_range.0) / resolution.max(1) as f64;
+    let ends = [x_range.0, y_range.0, dx, dy];
+    if resolution > 4096 || max_iterations > MAX_ITERATIONS || ends.iter().any(|v| !v.is_finite()) {
+        return Err("need finite ranges, resolution to 4096, iterations to a million".into());
+    }
+    Ok((0..resolution)
+        .map(|j| {
+            (0..resolution)
+                .map(|i| {
+                    let z = Complex64::new(x_range.0 + i as f64 * dx, y_range.0 + j as f64 * dy);
+                    member(z).1.unwrap_or(0)
+                })
+                .collect()
+        })
+        .collect())
+}
+
+/// Escape iteration on a grid of parameters (0: did not escape).
 pub fn mandelbrot_set(
     x_range: (f64, f64),
     y_range: (f64, f64),
     resolution: usize,
     max_iterations: usize,
     escape_radius: f64,
-) -> Vec<Vec<usize>> {
-    let mut grid = Vec::with_capacity(resolution);
-    let dx = (x_range.1 - x_range.0) / resolution as f64;
-    let dy = (y_range.1 - y_range.0) / resolution as f64;
-
-    for j in 0..resolution {
-        let mut row = Vec::with_capacity(resolution);
-        for i in 0..resolution {
-            let c = Complex64::new(
-                x_range.0 + i as f64 * dx,
-                y_range.0 + j as f64 * dy,
-            );
-            let result = iterate_quadratic(Complex64::new(0.0, 0.0), c, max_iterations, escape_radius);
-            row.push(result.escape_iteration.unwrap_or(0));
-        }
-        grid.push(row);
-    }
-    grid
-}
-
-/// Classify a Fatou component.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub enum FatouComponent {
-    /// Basin of attraction of an attracting fixed point.
-    AttractingFixedPoint { fixed_point: Complex64 },
-    /// Basin of attraction of a periodic cycle.
-    PeriodicCycle { period: usize, points: Vec<Complex64> },
-    /// Basin of attraction of infinity.
-    BasinOfInfinity,
-    /// Siegel disk.
-    SiegelDisk,
-    /// Unknown.
-    Unknown,
+) -> Result<Vec<Vec<usize>>, String> {
+    grid(x_range, y_range, resolution, max_iterations, &|c| {
+        mandelbrot_membership(c, max_iterations, escape_radius)
+    })
 }
 
 /// Find fixed points of f(z) = z² + c: z = z² + c => z² - z + c = 0.
@@ -141,6 +149,9 @@ pub fn quadratic_fixed_points(c: Complex64) -> (Complex64, Complex64) {
 /// We iterate f^n(z) = z.
 pub fn find_periodic_points(c: Complex64, period: usize, n_initial: usize) -> Vec<Complex64> {
     let mut periodic = Vec::new();
+    if period == 0 || period > 1000 || n_initial > 1000 || !c.is_finite() {
+        return periodic;
+    }
 
     // Sample points and check if they converge to periodic cycles
     for i in 0..n_initial {
@@ -183,7 +194,11 @@ pub fn find_periodic_points(c: Complex64, period: usize, n_initial: usize) -> Ve
 }
 
 /// Compute the multiplier of a fixed point: λ = f'(z*).
-pub fn multiplier(f: &dyn Fn(Complex64) -> Complex64, f_prime: &dyn Fn(Complex64) -> Complex64, fixed_point: Complex64) -> Complex64 {
+pub fn multiplier(
+    _f: &dyn Fn(Complex64) -> Complex64,
+    f_prime: &dyn Fn(Complex64) -> Complex64,
+    fixed_point: Complex64,
+) -> Complex64 {
     f_prime(fixed_point)
 }
 
@@ -195,19 +210,23 @@ pub enum FixedPointType {
     Repelling,
     Indifferent,
     Parabolic,
+    /// The multiplier is not finite.
+    Unknown,
 }
 
+/// Classify by the multiplier. |lambda| within 1e-9 of 1 is `Parabolic` when
+/// lambda is a root of unity of order at most 64, and otherwise `Indifferent`.
 pub fn classify_fixed_point(lambda: Complex64) -> FixedPointType {
     let r = lambda.norm();
-    if r < 0.99 {
-        if r < 0.01 {
-            FixedPointType::SuperAttracting
-        } else {
-            FixedPointType::Attracting
-        }
-    } else if r > 1.01 {
+    if !lambda.is_finite() {
+        FixedPointType::Unknown
+    } else if r < 1e-9 {
+        FixedPointType::SuperAttracting
+    } else if r < 1.0 - 1e-9 {
+        FixedPointType::Attracting
+    } else if r > 1.0 + 1e-9 {
         FixedPointType::Repelling
-    } else if (lambda.im).abs() < 0.01 {
+    } else if (1..=64).any(|q| (lambda.powu(q) - 1.0).norm() < 1e-7) {
         FixedPointType::Parabolic
     } else {
         FixedPointType::Indifferent
@@ -219,15 +238,16 @@ pub fn mandelbrot_distance(c: Complex64, max_iterations: usize, escape_radius: f
     let mut z = Complex64::new(0.0, 0.0);
     let mut dz = Complex64::new(1.0, 0.0);
 
-    for _ in 0..max_iterations {
+    let escape_radius = escape_radius.max(2.0);
+    for _ in 0..max_iterations.min(MAX_ITERATIONS) {
         dz = 2.0 * z * dz + Complex64::new(1.0, 0.0);
         z = z * z + c;
         if z.norm() > escape_radius {
-            let dist = z.norm() * (z.norm().ln() / dz.norm().ln()) / dz.norm();
+            let dist = z.norm() * z.norm().ln() / dz.norm();
             return dist;
         }
     }
-    0.0 // Inside the set
+    0.0 // did not escape
 }
 
 #[cfg(test)]
@@ -290,12 +310,18 @@ mod tests {
 
     #[test]
     fn test_classify_superattracting() {
-        assert_eq!(classify_fixed_point(c(0.0, 0.0)), FixedPointType::SuperAttracting);
+        assert_eq!(
+            classify_fixed_point(c(0.0, 0.0)),
+            FixedPointType::SuperAttracting
+        );
     }
 
     #[test]
     fn test_classify_attracting() {
-        assert_eq!(classify_fixed_point(c(0.5, 0.0)), FixedPointType::Attracting);
+        assert_eq!(
+            classify_fixed_point(c(0.5, 0.0)),
+            FixedPointType::Attracting
+        );
     }
 
     #[test]
@@ -305,27 +331,14 @@ mod tests {
 
     #[test]
     fn test_filled_julia_set_size() {
-        let grid = filled_julia_set(
-            c(-1.0, 0.0),
-            (-2.0, 2.0),
-            (-2.0, 2.0),
-            50,
-            100,
-            10.0,
-        );
+        let grid = filled_julia_set(c(-1.0, 0.0), (-2.0, 2.0), (-2.0, 2.0), 50, 100, 10.0).unwrap();
         assert_eq!(grid.len(), 50);
         assert_eq!(grid[0].len(), 50);
     }
 
     #[test]
     fn test_mandelbrot_set_size() {
-        let grid = mandelbrot_set(
-            (-2.5, 1.0),
-            (-1.5, 1.5),
-            50,
-            100,
-            10.0,
-        );
+        let grid = mandelbrot_set((-2.5, 1.0), (-1.5, 1.5), 50, 100, 10.0).unwrap();
         assert_eq!(grid.len(), 50);
     }
 

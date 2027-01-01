@@ -1,10 +1,8 @@
 # lau-complex-agents
 
-**Complex analysis and holomorphic dynamics for autonomous agents.**
+**Numerical complex-analysis helpers for agents: results come from finitely many samples in `f64`, so they are estimates, not proofs.**
 
-A Rust library that provides the full machinery of complex analysis — contour integration, residue calculus, Riemann surfaces, conformal mapping, harmonic functions, entire functions, Julia/Mandelbrot dynamics, and potential theory — unified under a single `AgentComplex` API designed for agent decision-making over complex decision landscapes.
-
-[![113 tests passing](https://img.shields.io/badge/tests-113%20passing-brightgreen)]()
+A Rust library of tools from complex analysis — contour integration, residue calculus, Riemann surfaces, conformal mapping, harmonic functions, entire functions, Julia/Mandelbrot dynamics, and potential theory — unified under a single `AgentComplex` API designed for agent decision-making over complex decision landscapes.
 
 ---
 
@@ -12,7 +10,7 @@ A Rust library that provides the full machinery of complex analysis — contour 
 
 This crate treats the complex plane as an agent's decision space. Fractal boundaries (Julia sets, Mandelbrot set) become decision boundaries. Conformal maps transform agent domains. Potential theory provides gradient-based navigation. Holomorphic analysis classifies the local geometry of decision functions.
 
-In practice: you create an `AgentComplex`, give it a decision boundary (Julia set, Mandelbrot, or custom), position it in the complex plane, and then use 2,500+ years of complex analysis to reason about where it is and where it should go.
+In practice: you create an `AgentComplex`, give it a decision boundary (Julia set, Mandelbrot, or custom), position it in the complex plane, and then use the classical tools of complex analysis to reason about where it is and where it should go.
 
 ## Key Idea
 
@@ -24,7 +22,7 @@ The library implements this as composable building blocks, each independently us
 
 ```toml
 [dependencies]
-lau-complex-agents = "0.1.0"
+lau-complex-agents = "0.2"
 ```
 
 Requires Rust 2021 edition. Dependencies: `nalgebra`, `num-complex` (with serde), `serde`.
@@ -46,7 +44,7 @@ fn main() {
 
     // Classify current position: inside or outside the Julia set?
     let classification = agent.classify_position(200);
-    println!("In set: {}, escape: {:?}", classification.in_set, classification.escape_iteration);
+    println!("In set: {:?}, escape: {:?}", classification.in_set, classification.escape_iteration);
 
     // Full reasoning report: holomorphic analysis, singularities, residues
     let report = agent.reason(&|z| z.exp(), 100);
@@ -75,10 +73,10 @@ Holomorphic functions, Cauchy-Riemann equations, power series, analytic continua
 | `PowerSeries` | Power series Σ aₙ(z − c)ⁿ with `center` and `coefficients` fields |
 | `PowerSeries::new(center, coefficients)` | Constructor |
 | `PowerSeries::evaluate(z) → Complex64` | Evaluate the series at z |
-| `PowerSeries::radius_of_convergence() → Option<f64>` | Estimate via root test: 1/lim sup |aₙ|^{1/n} |
+| `PowerSeries::radius_of_convergence() → Option<f64>` | Root-test estimate from the known terms |
 | `PowerSeries::differentiate() → PowerSeries` | Term-by-term differentiation: n·aₙ → (n+1)·a_{n+1} |
 | `PowerSeries::integrate() → PowerSeries` | Term-by-term integration (constant = 0): aₙ → aₙ/(n+1) |
-| `analytic_continuation(series, new_center, terms) → PowerSeries` | Re-center a power series at a new point via Taylor expansion |
+| `analytic_continuation(series, new_center, terms) → PowerSeries` | Re-centre the polynomial of known terms |
 
 ### Module: `contour`
 
@@ -93,8 +91,8 @@ Contour integration, Cauchy integral formula, winding numbers.
 | `contour_integral(f, contour, n) → Complex64` | Numerical integration ∫_γ f(z) dz via midpoint rule with n points |
 | `cauchy_integral_formula(f, a, contour, n) → Complex64` | f(a) = (1/2πi) ∮ f(z)/(z−a) dz |
 | `cauchy_nth_derivative(f, a, n_order, contour, n_points) → Complex64` | f⁽ⁿ⁾(a) via Cauchy's formula |
-| `cauchy_theorem_check(f, contour, n, tol) → bool` | Verify ∮ f(z) dz ≈ 0 (holomorphic f, simply connected domain) |
-| `winding_number(contour, a, n) → i64` | n(γ, a) = (1/2πi) ∮ 1/(z−a) dz |
+| `cauchy_theorem_check(f, contour, n, tol) → bool` | Is the numerical ∮ f dz below `tol`? `false` if nothing was sampled |
+| `winding_number(contour, a, n) → Option<i64>` | n(γ, a); `None` if the quadrature does not settle (for example `a` on the contour) |
 
 ### Module: `residue`
 
@@ -102,12 +100,12 @@ Residue calculus, Laurent series, singularity classification, argument principle
 
 | Type / Function | Description |
 |---|---|
-| `enum SingularityType` | `Removable`, `Pole { order }`, `Essential`, `NotIsolated` |
-| `residue(f, z₀, order, h) → Complex64` | Compute Res(f, z₀) for a pole of given order |
-| `classify_singularity(f, z₀, h) → SingularityType` | Determine singularity type by analyzing behavior near z₀ |
+| `enum SingularityType` | `Removable`, `Pole { order }`, `Essential`, `NotIsolated` (never returned), `Unknown` |
+| `residue(f, z₀, order, h) → Complex64` | Residue from the integral on the circle of radius `h` |
+| `classify_singularity(f, z₀, h) → SingularityType` | Estimate from Laurent coefficients on circles of radius `h` and `h/2` |
 | `laurent_coefficients(f, z₀, r_inner, r_outer, n_neg, n_pos) → (Vec<Complex64>, Vec<Complex64>)` | Laurent series coefficients via contour integration on an annulus |
-| `argument_principle(f, f', contour, n) → i64` | Number of zeros minus poles: (1/2πi) ∮ f'(z)/f(z) dz |
-| `rouche_check(f, g, contour, n) → bool` | Rouché's theorem: if |f−g| < |f| on γ, then f and g have same zero count |
+| `argument_principle(f, f', contour, n) → Option<i64>` | Zeros minus poles: (1/2πi) ∮ f'(z)/f(z) dz |
+| `rouche_check(f, g, contour, n) → bool` | Does |f−g| < |f| hold at the sampled points of γ? |
 
 ### Module: `riemann_surface`
 
@@ -125,24 +123,24 @@ Riemann surfaces, branch cuts, covering spaces, monodromy.
 | `RiemannSurface::log_on_sheet(z, sheet) → Complex64` | log(z) + 2πi·sheet |
 | `RiemannSurface::nth_root_on_sheet(z, n, sheet) → Complex64` | z^{1/n} on specified sheet |
 | `Monodromy` | Sheet permutation when looping around a branch point |
-| `Monodromy::identity(n)` | No-op permutation |
-| `Monodromy::transposition(n, i, j)` | Swap sheets i and j |
-| `Monodromy::compose(other)` | Compose two permutations |
-| `Monodromy::apply(sheet) → usize` | Apply permutation to sheet index |
+| `Monodromy::identity(n) → Option` | No-op permutation |
+| `Monodromy::transposition(n, i, j) → Option` | Swap sheets i and j |
+| `Monodromy::compose(other) → Option` | Compose two permutations |
+| `Monodromy::apply(sheet) → Option<usize>` | Apply permutation to sheet index |
 | `Monodromy::is_identity() → bool` | Check if identity |
-| `euler_characteristic(n_sheets, n_branch_points) → i64` | χ = 2n − b |
-| `genus(euler_char) → i64` | g = (2 − χ)/2 |
+| `euler_characteristic(n_sheets, b) → Option<i64>` | χ = 2n − b, b the total ramification including at ∞ |
+| `genus(euler_char) → Option<i64>` | g = (2 − χ)/2 for even χ ≤ 2 |
 
 ### Module: `conformal_map`
 
-Möbius transformations, Schwarz-Christoffel, Riemann mapping.
+Möbius transformations, Schwarz-Christoffel.
 
 | Type / Function | Description |
 |---|---|
 | `MobiusTransformation` | T(z) = (az + b)/(cz + d) with fields a, b, c, d |
 | `MobiusTransformation::new(a, b, c, d)` | Constructor |
 | `MobiusTransformation::identity()` | T(z) = z |
-| `MobiusTransformation::from_three_points(z₁..z₃, w₁..w₃)` | Unique Möbius map sending zᵢ → wᵢ |
+| `MobiusTransformation::from_three_points(z₁..z₃, w₁..w₃) → Option` | Möbius map sending zᵢ → wᵢ |
 | `MobiusTransformation::apply(z) → Complex64` | Evaluate T(z) |
 | `MobiusTransformation::determinant() → Complex64` | ad − bc |
 | `MobiusTransformation::inverse() → MobiusTransformation` | T⁻¹ |
@@ -155,7 +153,6 @@ Möbius transformations, Schwarz-Christoffel, Riemann mapping.
 | `SchwarzChristoffel::to_rectangle(a)` | Map upper half-plane to rectangle |
 | `SchwarzChristoffel::integrand(z) → Complex64` | S-C integrand at z |
 | `SchwarzChristoffel::evaluate(z, n_steps) → Complex64` | Numerical S-C integral from 0 to z |
-| `approximate_riemann_mapping(boundary, center, n_terms) → Vec<Complex64>` | Approximate Riemann mapping coefficients |
 
 ### Module: `harmonic`
 
@@ -168,7 +165,7 @@ Harmonic functions, Dirichlet problem, Poisson kernel, Green's function.
 | `laplacian(u, x, y, h) → f64` | ∇²u via finite differences |
 | `poisson_kernel(r, θ) → f64` | P(r, θ) = (1−r²)/(1−2r cos θ+r²) |
 | `dirichlet_disk(boundary, r, θ, n) → f64` | Solve Dirichlet problem on unit disk via Poisson integral |
-| `dirichlet_rectangle(nx, ny, dx, dy, boundary, max_iter, tol) → DMatrix<f64>` | Gauss-Seidel solver on rectangle |
+| `dirichlet_rectangle(nx, ny, dx, dy, boundary, max_iter, tol) → Result<DMatrix<f64>, String>` | Gauss-Seidel solver; error if it does not converge |
 | `harmonic_conjugate(u, x₀, y₀, x, y, h) → f64` | Find v such that u + iv is analytic |
 | `greens_function_disk(z, ζ) → f64` | Green's function for unit disk |
 
@@ -178,30 +175,29 @@ Entire functions, order and type, Liouville's theorem, Weierstrass/Hadamard fact
 
 | Type / Function | Description |
 |---|---|
-| `compute_order(f, radii, n_θ) → f64` | ρ = lim sup (log log M(r))/(log r) |
-| `check_liouville(f, radii, n_θ) → (bool, f64)` | Check if entire f is constant (bounded + low variation) |
-| `compute_type(f, order, radii, n_θ) → f64` | σ = lim sup (log M(r))/r^ρ |
+| `compute_order(f, radii, n_θ) → f64` | Estimate of the order at the largest usable radius |
+| `check_liouville(f, radii, n_θ) → (bool, f64)` | Are all sampled values equal? Cannot prove f constant |
+| `compute_type(f, order, radii, n_θ) → f64` | Estimate of the type at the largest usable radius |
 | `weierstrass_factor(z, p) → Complex64` | Canonical factor Eₚ(z) = (1−z)exp(z + z²/2 + ⋯ + zᵖ/p) |
 | `WeierstrassProduct` | f(z) = zᵐ e^{g(z)} ∏ Eₚ(z/aₙ) |
 | `WeierstrassProduct::new(origin_order, zeros, genus)` | Constructor |
 | `WeierstrassProduct::evaluate(z) → Complex64` | Evaluate the product |
-| `WeierstrassProduct::compute_genus(zeros) → usize` | Smallest p such that Σ 1/|aₙ|^{p+1} converges |
+| `WeierstrassProduct::compute_genus(zeros) → usize` | Always 0: a finite list of zeros has genus 0 |
 | `hadamard_factorization(zeros, origin_order, order) → WeierstrassProduct` | Construct Hadamard product from zeros |
-| `fundamental_theorem_of_algebra(coefficients) → Vec<Complex64>` | Find all roots via Durand-Kerner |
+| `fundamental_theorem_of_algebra(coefficients) → Result<Vec<Complex64>, String>` | Roots by Durand-Kerner, highest degree first |
 
 ### Module: `julia`
 
-Julia sets, Mandelbrot set, Fatou components, iteration dynamics.
+Julia sets, Mandelbrot set, iteration dynamics.
 
 | Type / Function | Description |
 |---|---|
 | `IterationResult` | Orbit, escape status, escape iteration, convergence |
 | `iterate_quadratic(z₀, c, max_iter, escape_r) → IterationResult` | Iterate f(z) = z² + c |
 | `mandelbrot_membership(c, max_iter, escape_r) → (bool, Option<usize>)` | Is c in the Mandelbrot set? |
-| `julia_membership(z₀, c, max_iter, escape_r) → (bool, Option<usize>)` | Is z₀ in the Julia set for parameter c? |
-| `filled_julia_set(c, x_range, y_range, res, max_iter, escape_r) → Vec<Vec<usize>>` | Grid of escape iteration counts |
-| `mandelbrot_set(x_range, y_range, res, max_iter, escape_r) → Vec<Vec<usize>>` | Grid of Mandelbrot escape counts |
-| `enum FatouComponent` | AttractingFixedPoint, PeriodicCycle, BasinOfInfinity, SiegelDisk, Unknown |
+| `julia_membership(z₀, c, max_iter, escape_r) → (bool, Option<usize>)` | Did z₀ stay bounded (filled Julia set)? |
+| `filled_julia_set(c, x_range, y_range, res, max_iter, escape_r) → Result<Vec<Vec<usize>>, String>` | Grid of escape iteration counts |
+| `mandelbrot_set(x_range, y_range, res, max_iter, escape_r) → Result<…>` | Grid of Mandelbrot escape counts |
 | `quadratic_fixed_points(c) → (Complex64, Complex64)` | Solve z = z² + c |
 | `find_periodic_points(c, period, n_initial) → Vec<Complex64>` | Find periodic cycles by sampling |
 | `multiplier(f, f', fixed_point) → Complex64` | λ = f'(z*) |
@@ -211,7 +207,7 @@ Julia sets, Mandelbrot set, Fatou components, iteration dynamics.
 
 ### Module: `potential`
 
-Complex potential theory, logarithmic potential, equilibrium measures, Fekete points.
+Complex potential theory, logarithmic potential, equilibrium measures.
 
 | Type / Function | Description |
 |---|---|
@@ -227,10 +223,9 @@ Complex potential theory, logarithmic potential, equilibrium measures, Fekete po
 | `DiscreteMeasure::capacity() → f64` | exp(−I(μ)) (transfinite diameter) |
 | `unit_circle_equilibrium(n) → DiscreteMeasure` | Uniform measure on unit circle |
 | `chebyshev_nodes(n) → Vec<Complex64>` | Chebyshev nodes on [−1, 1] |
-| `approximate_fekete_points(n, iterations, lr) → Vec<Complex64>` | Energy-minimizing points via gradient descent |
 | `exterior_green_function(z) → f64` | max(log|z|, 0) |
 | `dirichlet_energy(u, x_range, y_range, nx, ny, h) → f64` | ∫|∇u|² dA |
-| `superharmonic_check(u, v, points) → bool` | Check u ≥ v on test set |
+| `superharmonic_check(u, v, points) → bool` | Is u ≥ v at every given point? (`false` for none) |
 
 ### Module: `agent_complex` (unified API)
 
@@ -238,7 +233,7 @@ Complex potential theory, logarithmic potential, equilibrium measures, Fekete po
 |---|---|
 | `enum DecisionBoundary` | JuliaSet, MandelbrotSet, Custom |
 | `enum ReasoningMode` | Holomorphic, Contour, Residue, Potential, Dynamics, Conformal |
-| `AgentState` | position, velocity, potential, iteration_count, on_boundary, basin_label |
+| `AgentState` | position, velocity, potential, iteration_count, inside_set, basin_label |
 | `AgentComplex` | Main type — complex-analytic reasoning agent |
 | `AgentComplex::with_julia_boundary(c, position)` | Create agent with Julia set boundary |
 | `AgentComplex::with_mandelbrot_boundary(initial_c)` | Create agent with Mandelbrot boundary |
@@ -250,7 +245,7 @@ Complex potential theory, logarithmic potential, equilibrium measures, Fekete po
 | `AgentComplex::classify_singularity(f) → SingularityType` | Singularity type at position |
 | `AgentComplex::apply_conformal_map() → Complex64` | Transform position via Möbius map |
 | `AgentComplex::setup_mobius_map(a, b, c, d)` | Configure conformal map |
-| `AgentComplex::compute_potential() → f64` | Logarithmic potential at position |
+| `AgentComplex::compute_potential() → Option<f64>` | Logarithmic potential at position |
 | `AgentComplex::setup_equilibrium_measure(points)` | Set up discrete measure |
 | `AgentComplex::gradient_navigate(step) → Complex64` | Move along potential gradient |
 | `AgentComplex::check_harmonic_region(u, radius) → bool` | Is position in a harmonic region? |
@@ -282,7 +277,7 @@ The library is layered from foundational to applied:
 
 8. **`julia`** — Iterating f(z) = z² + c partitions the plane: points that stay bounded form the filled Julia set, points that escape form basins of infinity. The Mandelbrot set is the set of c values where the Julia set is connected.
 
-9. **`potential`** — Logarithmic potentials measure how much "charge" is nearby. Equilibrium measures minimize energy. Fekete points are the optimal discrete approximation. Capacity quantifies how "large" a set is from the potential theory perspective.
+9. **`potential`** — Logarithmic potentials measure how much "charge" is nearby. Equilibrium measures minimize energy. Capacity quantifies how "large" a set is from the potential theory perspective.
 
 10. **`agent_complex`** — Unifies all modules into an agent that lives on the complex plane with a decision boundary, uses holomorphic analysis to understand its local geometry, contour integration for global properties, potential theory for navigation, and dynamical systems for boundary classification.
 

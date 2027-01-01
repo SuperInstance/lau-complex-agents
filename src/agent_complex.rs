@@ -3,15 +3,14 @@
 use num_complex::Complex64;
 use serde::{Deserialize, Serialize};
 
-use crate::holomorphic::{self, PowerSeries};
-use crate::contour::{self, CircleContour, Contour};
-use crate::residue::{self, SingularityType};
-use crate::riemann_surface::{self, RiemannSurface, Monodromy};
-use crate::conformal_map::{self, MobiusTransformation};
+use crate::conformal_map::MobiusTransformation;
+use crate::contour::{self, CircleContour};
 use crate::harmonic;
-use crate::entire::{self, WeierstrassProduct};
+use crate::holomorphic::{self};
 use crate::julia;
 use crate::potential::{self, DiscreteMeasure};
+use crate::residue::{self, SingularityType};
+use crate::riemann_surface::RiemannSurface;
 
 /// Decision boundary classification for agents.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -45,7 +44,8 @@ pub struct AgentState {
     pub velocity: Complex64,
     pub potential: f64,
     pub iteration_count: usize,
-    pub on_decision_boundary: bool,
+    /// Whether the last classification found the position in the filled set.
+    pub inside_set: bool,
     pub basin_label: Option<usize>,
 }
 
@@ -73,7 +73,7 @@ impl AgentComplex {
                 velocity: Complex64::new(0.0, 0.0),
                 potential: 0.0,
                 iteration_count: 0,
-                on_decision_boundary: false,
+                inside_set: false,
                 basin_label: None,
             },
             mode: ReasoningMode::Dynamics,
@@ -91,7 +91,7 @@ impl AgentComplex {
                 velocity: Complex64::new(0.0, 0.0),
                 potential: 0.0,
                 iteration_count: 0,
-                on_decision_boundary: false,
+                inside_set: false,
                 basin_label: None,
             },
             mode: ReasoningMode::Dynamics,
@@ -104,35 +104,32 @@ impl AgentComplex {
     pub fn classify_position(&mut self, max_iterations: usize) -> BoundaryClassification {
         match &self.boundary {
             DecisionBoundary::JuliaSet { c, .. } => {
-                let (in_set, escape_iter) = julia::julia_membership(
-                    self.state.position, *c, max_iterations, 10.0,
-                );
-                self.state.on_decision_boundary = in_set;
-                self.state.basin_label = if in_set { Some(0) } else { escape_iter };
+                let (in_set, escape_iter) =
+                    julia::julia_membership(self.state.position, *c, max_iterations, 10.0);
+                self.state.inside_set = in_set;
+                // 0: stayed bounded; 1: escaped to infinity.
+                self.state.basin_label = escape_iter.map(|_| 1).or(in_set.then_some(0));
                 BoundaryClassification {
-                    in_set,
+                    in_set: (in_set || escape_iter.is_some()).then_some(in_set),
                     escape_iteration: escape_iter,
                     boundary_type: "Julia".to_string(),
                 }
             }
             DecisionBoundary::MandelbrotSet { .. } => {
-                let (in_set, escape_iter) = julia::mandelbrot_membership(
-                    self.state.position, max_iterations, 10.0,
-                );
-                self.state.on_decision_boundary = in_set;
+                let (in_set, escape_iter) =
+                    julia::mandelbrot_membership(self.state.position, max_iterations, 10.0);
+                self.state.inside_set = in_set;
                 BoundaryClassification {
-                    in_set,
+                    in_set: (in_set || escape_iter.is_some()).then_some(in_set),
                     escape_iteration: escape_iter,
                     boundary_type: "Mandelbrot".to_string(),
                 }
             }
-            DecisionBoundary::Custom { name } => {
-                BoundaryClassification {
-                    in_set: false,
-                    escape_iteration: None,
-                    boundary_type: name.clone(),
-                }
-            }
+            DecisionBoundary::Custom { name } => BoundaryClassification {
+                in_set: None,
+                escape_iteration: None,
+                boundary_type: name.clone(),
+            },
         }
     }
 
@@ -140,14 +137,16 @@ impl AgentComplex {
     pub fn compute_orbit(&self, max_iterations: usize) -> Vec<Complex64> {
         match &self.boundary {
             DecisionBoundary::JuliaSet { c, .. } => {
-                let result = julia::iterate_quadratic(
-                    self.state.position, *c, max_iterations, 1e10,
-                );
+                let result =
+                    julia::iterate_quadratic(self.state.position, *c, max_iterations, 1e10);
                 result.orbit
             }
             DecisionBoundary::MandelbrotSet { .. } => {
                 let result = julia::iterate_quadratic(
-                    Complex64::new(0.0, 0.0), self.state.position, max_iterations, 1e10,
+                    Complex64::new(0.0, 0.0),
+                    self.state.position,
+                    max_iterations,
+                    1e10,
                 );
                 result.orbit
             }
@@ -156,14 +155,11 @@ impl AgentComplex {
     }
 
     /// Analyze the decision landscape using holomorphic function theory.
-    pub fn analyze_holomorphic(
-        &self,
-        f: &dyn Fn(Complex64) -> Complex64,
-    ) -> HolomorphicAnalysis {
+    pub fn analyze_holomorphic(&self, f: &dyn Fn(Complex64) -> Complex64) -> HolomorphicAnalysis {
         let z = self.state.position;
         HolomorphicAnalysis {
-            is_holomorphic: holomorphic::is_holomorphic(f, z, 1e-7),
-            derivative: holomorphic::complex_derivative(f, z, 1e-8),
+            is_holomorphic: holomorphic::is_holomorphic(f, z, 1e-6),
+            derivative: holomorphic::complex_derivative(f, z, 1e-6),
             value: f(z),
         }
     }
@@ -185,26 +181,23 @@ impl AgentComplex {
         f: &dyn Fn(Complex64) -> Complex64,
         pole_order: usize,
     ) -> Complex64 {
-        residue::residue(f, self.state.position, pole_order, 1e-6)
+        residue::residue(f, self.state.position, pole_order, 1e-3)
     }
 
     /// Classify singularity at current position.
-    pub fn classify_singularity(
-        &self,
-        f: &dyn Fn(Complex64) -> Complex64,
-    ) -> SingularityType {
-        residue::classify_singularity(f, self.state.position, 1e-6)
+    pub fn classify_singularity(&self, f: &dyn Fn(Complex64) -> Complex64) -> SingularityType {
+        residue::classify_singularity(f, self.state.position, 1e-3)
     }
 
-    /// Apply conformal map to move to canonical domain.
+    /// Apply the map, if set. The position is kept when the image is not finite.
     pub fn apply_conformal_map(&mut self) -> Complex64 {
         if let Some(ref map) = self.conformal_map {
             let new_pos = map.apply(self.state.position);
-            self.state.position = new_pos;
-            new_pos
-        } else {
-            self.state.position
+            if new_pos.is_finite() {
+                self.state.position = new_pos;
+            }
         }
+        self.state.position
     }
 
     /// Set up a Möbius transformation mapping current region.
@@ -212,15 +205,11 @@ impl AgentComplex {
         self.conformal_map = Some(MobiusTransformation::new(a, b, c, d));
     }
 
-    /// Compute potential at current position.
-    pub fn compute_potential(&mut self) -> f64 {
-        if let Some(ref measure) = self.measure {
-            let pot = measure.potential(self.state.position);
-            self.state.potential = pot;
-            pot
-        } else {
-            0.0
-        }
+    /// `None` without a measure.
+    pub fn compute_potential(&mut self) -> Option<f64> {
+        let pot = self.measure.as_ref()?.potential(self.state.position);
+        self.state.potential = pot;
+        Some(pot)
     }
 
     /// Set up equilibrium measure from a set of points.
@@ -228,26 +217,29 @@ impl AgentComplex {
         self.measure = Some(DiscreteMeasure::uniform(points));
     }
 
-    /// Navigate using gradient of the potential field.
+    /// Step up the potential's gradient. The position is kept at an atom, where
+    /// there is no gradient.
     pub fn gradient_navigate(&mut self, step_size: f64) -> Complex64 {
         if let Some(ref measure) = self.measure {
             let grad = potential::potential_gradient(self.state.position, &measure.atoms);
             let new_pos = self.state.position + step_size * grad;
-            self.state.velocity = step_size * grad;
-            self.state.position = new_pos;
-            new_pos
-        } else {
-            self.state.position
+            if new_pos.is_finite() {
+                self.state.velocity = step_size * grad;
+                self.state.position = new_pos;
+            }
         }
+        self.state.position
     }
 
     /// Check if current position is in a harmonic region.
-    pub fn check_harmonic_region(
-        &self,
-        u: &dyn Fn(f64, f64) -> f64,
-        radius: f64,
-    ) -> bool {
-        harmonic::is_harmonic(u, self.state.position.re, self.state.position.im, radius, 1e-3)
+    pub fn check_harmonic_region(&self, u: &dyn Fn(f64, f64) -> f64, radius: f64) -> bool {
+        harmonic::is_harmonic(
+            u,
+            self.state.position.re,
+            self.state.position.im,
+            radius,
+            1e-3,
+        )
     }
 
     /// Analyze decision dynamics using fixed point analysis.
@@ -289,7 +281,7 @@ impl AgentComplex {
             holomorphic,
             singularity_type: format!("{:?}", singularity),
             residue: residue_val,
-            potential: self.state.potential,
+            potential: self.compute_potential(),
         }
     }
 }
@@ -297,7 +289,8 @@ impl AgentComplex {
 /// Boundary classification result.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BoundaryClassification {
-    pub in_set: bool,
+    /// `None` when not known (custom boundary, or input that is not finite).
+    pub in_set: Option<bool>,
     pub escape_iteration: Option<usize>,
     pub boundary_type: String,
 }
@@ -326,7 +319,8 @@ pub struct ReasoningReport {
     pub holomorphic: HolomorphicAnalysis,
     pub singularity_type: String,
     pub residue: Complex64,
-    pub potential: f64,
+    /// `None` without a measure.
+    pub potential: Option<f64>,
 }
 
 #[cfg(test)]
@@ -347,21 +341,21 @@ mod tests {
     fn test_agent_classify_inside_julia() {
         let mut agent = AgentComplex::with_julia_boundary(c(0.0, 0.0), c(0.0, 0.0));
         let result = agent.classify_position(100);
-        assert!(result.in_set); // origin is in Julia set for c=0
+        assert_eq!(result.in_set, Some(true)); // origin is in Julia set for c=0
     }
 
     #[test]
     fn test_agent_classify_outside_julia() {
         let mut agent = AgentComplex::with_julia_boundary(c(0.0, 0.0), c(3.0, 0.0));
         let result = agent.classify_position(100);
-        assert!(!result.in_set);
+        assert_eq!(result.in_set, Some(false));
     }
 
     #[test]
     fn test_agent_mandelbrot_inside() {
         let mut agent = AgentComplex::with_mandelbrot_boundary(c(0.0, 0.0));
         let result = agent.classify_position(100);
-        assert!(result.in_set);
+        assert_eq!(result.in_set, Some(true));
     }
 
     #[test]
@@ -399,7 +393,7 @@ mod tests {
         let mut agent = AgentComplex::with_julia_boundary(c(0.0, 0.0), c(0.5, 0.0));
         agent.setup_equilibrium_measure(vec![c(0.0, 0.0), c(1.0, 0.0)]);
         let pot = agent.compute_potential();
-        assert!(pot.is_finite());
+        assert!(pot.unwrap().is_finite());
     }
 
     #[test]
@@ -427,7 +421,7 @@ mod tests {
 
     #[test]
     fn test_agent_residue() {
-        let mut agent = AgentComplex::with_julia_boundary(c(0.0, 0.0), c(0.0, 0.0));
+        let agent = AgentComplex::with_julia_boundary(c(0.0, 0.0), c(0.0, 0.0));
         // 1/z at origin
         let res = agent.compute_residue(&|z| 1.0 / z, 1);
         assert!((res - c(1.0, 0.0)).norm() < 0.5);

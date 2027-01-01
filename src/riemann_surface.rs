@@ -13,7 +13,10 @@ pub struct BranchPoint {
 
 impl BranchPoint {
     pub fn new(location: Complex64, ramification_index: usize) -> Self {
-        Self { location, ramification_index }
+        Self {
+            location,
+            ramification_index,
+        }
     }
 }
 
@@ -29,12 +32,17 @@ impl BranchCut {
         Self { start, end }
     }
 
-    /// Check if a point is on the branch cut (within tolerance).
+    /// Whether `z` is within `tol` of the segment.
     pub fn is_on_cut(&self, z: Complex64, tol: f64) -> bool {
-        let d1 = (z - self.start).norm();
-        let d2 = (z - self.end).norm();
-        let length = (self.end - self.start).norm();
-        d1 + d2 < length + tol
+        let along = self.end - self.start;
+        let length = along.norm();
+        let offset = z - self.start;
+        if length == 0.0 {
+            return offset.norm() <= tol;
+        }
+        let unit = along / length;
+        let t = (offset.re * unit.re + offset.im * unit.im).clamp(0.0, length);
+        (offset - unit * t).norm() <= tol
     }
 }
 
@@ -54,15 +62,26 @@ pub struct RiemannSurface {
 }
 
 impl RiemannSurface {
-    pub fn new(branch_points: Vec<BranchPoint>, branch_cuts: Vec<BranchCut>, n_sheets: usize) -> Self {
-        Self { branch_points, branch_cuts, n_sheets }
+    pub fn new(
+        branch_points: Vec<BranchPoint>,
+        branch_cuts: Vec<BranchCut>,
+        n_sheets: usize,
+    ) -> Self {
+        Self {
+            branch_points,
+            branch_cuts,
+            n_sheets,
+        }
     }
 
     /// The Riemann surface for sqrt(z) — 2 sheets, branch point at 0 and ∞.
     pub fn sqrt_surface() -> Self {
         Self {
             branch_points: vec![BranchPoint::new(Complex64::new(0.0, 0.0), 2)],
-            branch_cuts: vec![BranchCut::new(Complex64::new(0.0, 0.0), Complex64::new(f64::NEG_INFINITY, 0.0))],
+            branch_cuts: vec![BranchCut::new(
+                Complex64::new(0.0, 0.0),
+                Complex64::new(f64::MIN, 0.0),
+            )],
             n_sheets: 2,
         }
     }
@@ -71,7 +90,10 @@ impl RiemannSurface {
     pub fn log_surface() -> Self {
         Self {
             branch_points: vec![BranchPoint::new(Complex64::new(0.0, 0.0), 0)], // 0 = infinite ramification
-            branch_cuts: vec![BranchCut::new(Complex64::new(0.0, 0.0), Complex64::new(f64::NEG_INFINITY, 0.0))],
+            branch_cuts: vec![BranchCut::new(
+                Complex64::new(0.0, 0.0),
+                Complex64::new(f64::MIN, 0.0),
+            )],
             n_sheets: usize::MAX,
         }
     }
@@ -80,7 +102,10 @@ impl RiemannSurface {
     pub fn nth_root_surface(n: usize) -> Self {
         Self {
             branch_points: vec![BranchPoint::new(Complex64::new(0.0, 0.0), n)],
-            branch_cuts: vec![BranchCut::new(Complex64::new(0.0, 0.0), Complex64::new(f64::NEG_INFINITY, 0.0))],
+            branch_cuts: vec![BranchCut::new(
+                Complex64::new(0.0, 0.0),
+                Complex64::new(f64::MIN, 0.0),
+            )],
             n_sheets: n,
         }
     }
@@ -88,7 +113,11 @@ impl RiemannSurface {
     /// Compute principal value of sqrt(z) on specified sheet.
     pub fn sqrt_on_sheet(z: Complex64, sheet: usize) -> Complex64 {
         let principal = z.sqrt();
-        if sheet == 0 { principal } else { -principal }
+        if sheet == 0 {
+            principal
+        } else {
+            -principal
+        }
     }
 
     /// Compute log(z) on specified sheet.
@@ -120,28 +149,35 @@ impl Monodromy {
         Self { permutation }
     }
 
-    /// Identity monodromy (no sheet transition).
-    pub fn identity(n: usize) -> Self {
-        Self { permutation: (0..n).collect() }
+    /// The identity on `n` sheets; `None` for over a million.
+    pub fn identity(n: usize) -> Option<Self> {
+        (n <= 1_000_000).then(|| Self {
+            permutation: (0..n).collect(),
+        })
     }
 
-    /// Simple transposition swapping sheets i and j.
-    pub fn transposition(n: usize, i: usize, j: usize) -> Self {
-        let mut perm: Vec<usize> = (0..n).collect();
-        perm.swap(i, j);
-        Self { permutation: perm }
+    /// `None` if a sheet is out of range.
+    pub fn transposition(n: usize, i: usize, j: usize) -> Option<Self> {
+        let mut out = Self::identity(n)?;
+        if i >= n || j >= n {
+            return None;
+        }
+        out.permutation.swap(i, j);
+        Some(out)
     }
 
-    /// Compose two monodromy permutations.
-    pub fn compose(&self, other: &Monodromy) -> Monodromy {
-        let n = self.permutation.len();
-        let result: Vec<usize> = (0..n).map(|i| other.permutation[self.permutation[i]]).collect();
-        Monodromy::new(result)
+    /// First `self`, then `other`. `None` if the sizes differ or an entry is out
+    /// of range.
+    pub fn compose(&self, other: &Monodromy) -> Option<Monodromy> {
+        if self.permutation.len() != other.permutation.len() {
+            return None;
+        }
+        let out = self.permutation.iter().map(|&i| other.apply(i));
+        out.collect::<Option<_>>().map(Monodromy::new)
     }
 
-    /// Apply monodromy to a sheet index.
-    pub fn apply(&self, sheet: usize) -> usize {
-        self.permutation[sheet]
+    pub fn apply(&self, sheet: usize) -> Option<usize> {
+        self.permutation.get(sheet).copied()
     }
 
     /// Check if this is the identity permutation.
@@ -159,16 +195,20 @@ pub struct CoveringSpace {
     pub projection: Option<String>, // Label for the projection function
 }
 
-/// Euler characteristic of a Riemann surface.
-/// For an n-sheeted covering of the sphere with b branch points:
-/// χ = 2n - b
-pub fn euler_characteristic(n_sheets: usize, n_branch_points: usize) -> i64 {
-    2 * n_sheets as i64 - n_branch_points as i64
+/// Riemann-Hurwitz for a cover of the sphere: 2n - b, where `b` is the total
+/// ramification (the number of branch points when all are simple, counting one
+/// at infinity). `None` if it does not fit.
+pub fn euler_characteristic(n_sheets: usize, n_branch_points: usize) -> Option<i64> {
+    i64::try_from(n_sheets)
+        .ok()?
+        .checked_mul(2)?
+        .checked_sub(i64::try_from(n_branch_points).ok()?)
 }
 
-/// Genus from Euler characteristic: g = (2 - χ) / 2
-pub fn genus(euler_char: i64) -> i64 {
-    (2 - euler_char) / 2
+/// Genus of a closed connected orientable surface. `None` unless the Euler
+/// characteristic is even and at most 2.
+pub fn genus(euler_char: i64) -> Option<i64> {
+    (euler_char <= 2 && euler_char % 2 == 0).then(|| 1 - euler_char / 2)
 }
 
 #[cfg(test)]
@@ -229,42 +269,42 @@ mod tests {
 
     #[test]
     fn test_monodromy_identity() {
-        let m = Monodromy::identity(3);
+        let m = Monodromy::identity(3).unwrap();
         assert!(m.is_identity());
-        assert_eq!(m.apply(0), 0);
-        assert_eq!(m.apply(1), 1);
+        assert_eq!(m.apply(0), Some(0));
+        assert_eq!(m.apply(1), Some(1));
     }
 
     #[test]
     fn test_monodromy_transposition() {
-        let m = Monodromy::transposition(3, 0, 1);
-        assert_eq!(m.apply(0), 1);
-        assert_eq!(m.apply(1), 0);
-        assert_eq!(m.apply(2), 2);
+        let m = Monodromy::transposition(3, 0, 1).unwrap();
+        assert_eq!(m.apply(0), Some(1));
+        assert_eq!(m.apply(1), Some(0));
+        assert_eq!(m.apply(2), Some(2));
         assert!(!m.is_identity());
     }
 
     #[test]
     fn test_monodromy_compose() {
-        let m1 = Monodromy::transposition(3, 0, 1);
-        let m2 = Monodromy::transposition(3, 1, 2);
-        let composed = m1.compose(&m2);
-        assert_eq!(composed.apply(0), 2); // 0 -> 1 (by m1) -> 2 (by m2)
-        assert_eq!(composed.apply(1), 0); // 1 -> 0 (by m1) -> 0 (by m2)
+        let m1 = Monodromy::transposition(3, 0, 1).unwrap();
+        let m2 = Monodromy::transposition(3, 1, 2).unwrap();
+        let composed = m1.compose(&m2).unwrap();
+        assert_eq!(composed.apply(0), Some(2)); // 0 -> 1 (by m1) -> 2 (by m2)
+        assert_eq!(composed.apply(1), Some(0)); // 1 -> 0 (by m1) -> 0 (by m2)
     }
 
     #[test]
     fn test_euler_characteristic() {
         // Sphere: n=1, b=0 -> χ=2
-        assert_eq!(euler_characteristic(1, 0), 2);
+        assert_eq!(euler_characteristic(1, 0), Some(2));
         // Torus-like: n=2, b=4 -> χ=0
-        assert_eq!(euler_characteristic(2, 4), 0);
+        assert_eq!(euler_characteristic(2, 4), Some(0));
     }
 
     #[test]
     fn test_genus() {
-        assert_eq!(genus(2), 0); // sphere
-        assert_eq!(genus(0), 1); // torus
+        assert_eq!(genus(2), Some(0)); // sphere
+        assert_eq!(genus(0), Some(1)); // torus
     }
 
     #[test]
